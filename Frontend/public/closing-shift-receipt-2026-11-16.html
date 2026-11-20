@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Closing Shift Sales Receipt · 2026-11-16</title>
+  <style>
+    :root { --ink:#1a1512; --paper:#fffaf4; --line:#d9cbb8; --accent:#6b4632; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+      color: var(--ink);
+      background: radial-gradient(circle at top left, #f3e7d8 0%, transparent 45%), linear-gradient(180deg, #f7f1e8 0%, #efe4d6 100%);
+      padding: 24px 16px 48px;
+    }
+    .toolbar { max-width: 420px; margin: 0 auto 18px; display: flex; gap: 10px; justify-content: center; }
+    .toolbar button {
+      appearance: none; border: 0; border-radius: 10px; padding: 12px 20px; font-size: 15px; font-weight: 700;
+      cursor: pointer; background: var(--accent); color: #fff; box-shadow: 0 8px 20px rgba(107,70,50,.25);
+    }
+    .sheet {
+      max-width: 420px; margin: 0 auto; background: var(--paper); border: 1px solid var(--line);
+      border-radius: 14px; padding: 22px 18px 18px; box-shadow: 0 18px 40px rgba(60,40,20,.12);
+    }
+    .brand { text-align: center; border-bottom: 2px solid #000; padding-bottom: 10px; margin-bottom: 10px; }
+    .brand h1 { margin: 0; font-size: 22px; letter-spacing: 1px; }
+    .brand p { margin: 4px 0 0; font-size: 13px; }
+    .meta { margin: 0 0 8px; font-family: "Courier New", Courier, monospace; font-size: 12px; }
+    .meta div { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
+    .rule { border-top: 1px dashed #000; margin: 10px 0; }
+    table { width: 100%; border-collapse: collapse; font-family: "Courier New", Courier, monospace; font-size: 12px; }
+    td { padding: 5px 0; vertical-align: top; }
+    td:last-child { text-align: right; font-weight: 700; white-space: nowrap; }
+    tr.section td { padding-top: 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; border-top: 1px dashed #000; }
+    tr.total td { border-top: 2px solid #000; border-bottom: 2px solid #000; padding: 8px 0; font-size: 13px; }
+    tr.emphasis td { font-size: 13px; }
+    .badge { display: inline-block; padding: 1px 5px; border: 1px solid #000; font-size: 10px; margin-left: 4px; }
+    .notes, .foot { font-family: "Courier New", Courier, monospace; font-size: 11px; }
+    .foot { margin-top: 12px; text-align: center; line-height: 1.4; }
+    .source { margin-top: 14px; text-align: center; font-size: 11px; color: #6a5a4c; }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .toolbar, .source { display: none !important; }
+      .sheet { max-width: 80mm; margin: 0 auto; border: 0; border-radius: 0; box-shadow: none; padding: 4mm; background: #fff; }
+      @page { size: 80mm auto; margin: 3mm; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button type="button" onclick="window.print()">Print Receipt</button>
+  </div>
+  <div class="sheet">
+    <div class="brand">
+      <h1>MOCCA POS</h1>
+      <p>Closing Shift Sales Receipt</p>
+    </div>
+    <div class="meta">
+      <div><span>Today's Date</span><strong>Mon, 16 Nov 2026</strong></div>
+      <div><span>Cashier</span><strong>Front Cashier</strong></div>
+      <div><span>Opened</span><strong>16-Nov-2026, 00:00:00</strong></div>
+      <div><span>Closed</span><strong>16-Nov-2026, 18:07:08</strong></div>
+      <div><span>Shift ID</span><strong>53ac0726</strong></div>
+      <div><span>Total Orders / Transactions</span><strong>17</strong></div>
+    </div>
+    <div class="rule"></div>
+    <table>
+      <tr class="section"><td colspan="2">Sales summary</td></tr>
+      <tr class="total"><td>Today's Total Sales</td><td>Rs. 16,021.80</td></tr>
+      <tr><td>Cash Sales (0)</td><td>Rs. 0.00</td></tr>
+      <tr><td>Card Sales (17)</td><td>Rs. 16,021.80</td></tr>
+      <tr><td>Online Sales (0)</td><td>Rs. 0.00</td></tr>
+      <tr><td>Other Sales (0)</td><td>Rs. 0.00</td></tr>
+      <tr><td>Discounts</td><td>Rs. 0.00</td></tr>
+      <tr><td>Refunds (0)</td><td>Rs. 0.00</td></tr>
+      <tr><td>Tax Collected</td><td>Rs. 1,186.80</td></tr>
+      <tr class="emphasis"><td>Net Sales</td><td>Rs. 14,835.00</td></tr>
+      <tr class="section"><td colspan="2">Cash drawer</td></tr>
+      <tr><td>Opening Cash</td><td>Rs. 0.00</td></tr>
+      <tr><td>Expected Cash</td><td>Rs. 0.00</td></tr>
+      <tr class="emphasis"><td>Closing Cash</td><td>Rs. 0</td></tr>
+      <tr class="emphasis"><td>Actual Cash</td><td>Rs. 0</td></tr>
+      <tr><td>Cash Difference (Over/Short)</td><td>Rs. 0.00 <span class="badge">Balanced</span></td></tr>
+      <tr><td>Total Expenses</td><td>Rs. 0.00</td></tr>
+      <tr class="section"><td colspan="2">Payment Method Breakdown</td></tr>
+      <tr><td>Card (17)</td><td>Rs. 16,021.80</td></tr>
+    </table>
+    <p class="notes"><strong>Note:</strong> —</p>
+    <p class="foot">Net Sales = Gross − Discounts − Refunds<br/>Expected Cash = Opening Cash + Cash Sales − Expenses<br/>From existing completed closing · no new close created</p>
+  </div>
+  <p class="source">cash_shifts 53ac0726-1b4e-4ac0-9e19-5e0da2f0081b · 2026-11-16</p>
+</body>
+</html>

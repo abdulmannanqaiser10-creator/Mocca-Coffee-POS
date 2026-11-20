@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.local
+*.log
+.DS_Store
+dist/
+.vercel
+Frontend/dist/
+Backend/node_modules/
+Frontend/node_modules/
+temp-db-check/
+.env*

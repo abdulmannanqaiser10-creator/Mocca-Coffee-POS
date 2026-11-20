@@ -1,0 +1,20 @@
+{
+  "services": {
+    "frontend": {
+      "framework": "vite",
+      "root": "Frontend/",
+      "rewrites": [
+        { "source": "/((?!api/).*)", "destination": "/index.html" }
+      ]
+    },
+    "backend": {
+      "framework": "express",
+      "root": "Backend/",
+      "entrypoint": "src/index.js"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": { "service": "backend" } },
+    { "source": "/(.*)", "destination": { "service": "frontend" } }
+  ]
+}

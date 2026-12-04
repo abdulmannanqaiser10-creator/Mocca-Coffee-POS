@@ -37,7 +37,8 @@ export default function Menu() {
   async function load(opts = {}) {
     const q = opts.search ?? search;
     const cat = opts.category_id ?? categoryFilter;
-    setLoading(true);
+    const quiet = opts.quiet === true;
+    if (!quiet) setLoading(true);
     try {
       const params = {};
       if (q.trim()) params.search = q.trim();
@@ -55,17 +56,19 @@ export default function Menu() {
     } catch (err) {
       toast.error(err.message);
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }
 
   useEffect(() => {
     load({ search: '', category_id: '', status: 'all' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    const t = setTimeout(() => load(), 280);
+    const t = setTimeout(() => load({ quiet: true }), 280);
     return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, categoryFilter, statusFilter]);
 
   function closeModal() {
@@ -91,34 +94,50 @@ export default function Menu() {
     setOpen(true);
   }
 
+  function formFromItem(item) {
+    const sizes = (item.sizes || []).map((s) => ({
+      id: s.id,
+      size_name: s.size_name,
+      price: String(s.price ?? ''),
+      sort_order: Number(s.sort_order) || 0,
+    }));
+    return {
+      category_id: item.category_id || '',
+      name: item.name || '',
+      description: item.description || '',
+      price: item.price != null ? String(item.price) : '',
+      image_url: item.image_url || '',
+      sku: item.sku || '',
+      is_active: !!item.is_active,
+      track_inventory: !!item.track_inventory,
+      stock_quantity: Number(item.stock_quantity ?? 0),
+      low_stock_threshold: Number(item.low_stock_threshold ?? 10),
+      unit: item.unit || 'pcs',
+      sizes: sizes.length
+        ? sizes
+        : [{ size_name: 'Regular', price: String(item.price ?? item.display_price ?? '') }],
+    };
+  }
+
   async function openEdit(row) {
+    if (!row?.id) {
+      toast.error('Could not open this menu item');
+      return;
+    }
+    // Open immediately with list row data so Edit always shows a form,
+    // then refresh from GET /menu/:id when available.
+    setEditingId(row.id);
+    setForm(formFromItem(row));
+    setOpen(true);
+
     try {
       const { data } = await api.get(`/menu/${row.id}`);
-      const item = data.data;
-      const sizes = (item.sizes || []).map((s) => ({
-        id: s.id,
-        size_name: s.size_name,
-        price: String(s.price ?? ''),
-        sort_order: Number(s.sort_order) || 0,
-      }));
+      const item = data?.data;
+      if (!item || item.id !== row.id) return;
       setEditingId(item.id);
-      setForm({
-        category_id: item.category_id,
-        name: item.name,
-        description: item.description || '',
-        price: item.price,
-        image_url: item.image_url || '',
-        sku: item.sku || '',
-        is_active: !!item.is_active,
-        track_inventory: !!item.track_inventory,
-        stock_quantity: Number(item.stock_quantity ?? 0),
-        low_stock_threshold: Number(item.low_stock_threshold ?? 10),
-        unit: item.unit || 'pcs',
-        sizes: sizes.length ? sizes : [{ size_name: 'Regular', price: String(item.price ?? '') }],
-      });
-      setOpen(true);
+      setForm(formFromItem(item));
     } catch (err) {
-      toast.error(err.message || 'Could not load menu item');
+      toast.error(err.message || 'Could not refresh menu item details');
     }
   }
 
@@ -190,7 +209,7 @@ export default function Menu() {
         toast.success('Menu item created');
       }
       closeModal();
-      await load();
+      await load({ quiet: true });
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -203,7 +222,7 @@ export default function Menu() {
     try {
       await api.delete(`/menu/${id}`);
       toast.success('Menu item deactivated');
-      await load();
+      await load({ quiet: true });
     } catch (err) {
       toast.error(err.message);
     }
@@ -213,7 +232,7 @@ export default function Menu() {
     try {
       await api.put(`/menu/${row.id}`, { is_active: true });
       toast.success('Menu item activated');
-      await load();
+      await load({ quiet: true });
     } catch (err) {
       toast.error(err.message);
     }
@@ -319,7 +338,15 @@ export default function Menu() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <button type="button" className="btn btn-ghost" onClick={() => openEdit(row)}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          openEdit(row);
+                        }}
+                      >
                         Edit
                       </button>
                       {row.is_active ? (

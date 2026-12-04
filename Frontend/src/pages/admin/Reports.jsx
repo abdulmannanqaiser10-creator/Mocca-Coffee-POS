@@ -1,15 +1,30 @@
 import { useEffect, useState } from 'react';
-import { FileSpreadsheet, FileText } from 'lucide-react';
+import { Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import Loading from '../../components/Loading';
+import Modal from '../../components/Modal';
 import { formatPKR } from '../../utils/currency';
 
 function toInputDate(d) {
   return d.toISOString().slice(0, 10);
+}
+
+/** Format YYYY-MM-DD as e.g. 12 Nov 2026 without local TZ shift. */
+function formatDayLabel(yyyyMmDd) {
+  if (!yyyyMmDd) return '—';
+  const [y, m, d] = String(yyyyMmDd).split('-').map(Number);
+  if (!y || !m || !d) return String(yyyyMmDd);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
 }
 
 function formatTime(value) {
@@ -41,6 +56,11 @@ export default function Reports() {
   const [settings, setSettings] = useState({});
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [dayModalOpen, setDayModalOpen] = useState(false);
+  const [selectedDay, setSelectedDay] = useState(null);
+  const [daySummary, setDaySummary] = useState(null);
+  const [dayLoading, setDayLoading] = useState(false);
+  const [dayError, setDayError] = useState('');
   const toast = useToast();
 
   async function load(nextFrom = from, nextTo = to) {
@@ -70,6 +90,151 @@ export default function Reports() {
 
   function businessName() {
     return settings.restaurant_name || settings.business_name || 'Mocca Restaurant';
+  }
+
+  async function openDayOverview(day) {
+    const date = String(day || '').slice(0, 10);
+    if (!date) return;
+    setSelectedDay(date);
+    setDayModalOpen(true);
+    setDayLoading(true);
+    setDayError('');
+    setDaySummary(null);
+    try {
+      const res = await api.get('/reports/daily-summary', { params: { date } });
+      setDaySummary(res.data.data);
+    } catch (err) {
+      setDayError(err.message || 'Failed to load day overview');
+    } finally {
+      setDayLoading(false);
+    }
+  }
+
+  function closeDayOverview() {
+    setDayModalOpen(false);
+    setDayLoading(false);
+    setDayError('');
+    setDaySummary(null);
+    setSelectedDay(null);
+  }
+
+  function dayOverviewRows(summary) {
+    if (!summary) return [];
+    const rows = [
+      ['Total orders', String(num(summary.order_count))],
+      [
+        `Cash orders (${num(summary.cash_orders)})`,
+        formatPKR(summary.cash_total),
+      ],
+      [
+        `Card orders (${num(summary.card_orders)})`,
+        formatPKR(summary.card_total),
+      ],
+    ];
+    if (num(summary.other_orders) > 0 || num(summary.other_total) > 0) {
+      rows.push([
+        `Other orders (${num(summary.other_orders)})`,
+        formatPKR(summary.other_total),
+      ]);
+    }
+    rows.push(
+      ['Total discount', formatPKR(summary.total_discount)],
+      ['Total tax', formatPKR(summary.total_tax)],
+      ['Gross sales', formatPKR(summary.gross_sales)],
+      ['Net revenue', formatPKR(summary.net_revenue)],
+      ['Avg ticket', formatPKR(summary.avg_ticket)]
+    );
+    return rows;
+  }
+
+  function printDayReceipt() {
+    if (!daySummary) return;
+    const dateLabel = formatDayLabel(daySummary.date || selectedDay);
+    const rows = dayOverviewRows(daySummary)
+      .map(
+        ([label, value]) =>
+          `<div class="row"><span>${label}</span><span class="bold">${value}</span></div>`
+      )
+      .join('');
+    const win = window.open('', '_blank', 'width=420,height=720');
+    if (!win) {
+      toast.error('Pop-up blocked. Allow pop-ups to print.');
+      return;
+    }
+    win.document.write(`<!DOCTYPE html><html><head><title>Daily Summary ${daySummary.date}</title>
+      <style>
+        @page { margin: 4mm; size: 80mm auto; }
+        body { margin: 0; font-family: 'Courier New', monospace; color: #111; }
+        .receipt { width: 302px; max-width: 100%; margin: 0 auto; font-size: 12px; padding: 8px; }
+        .center { text-align: center; }
+        .bold { font-weight: 700; }
+        .row { display: flex; justify-content: space-between; gap: 8px; margin: 4px 0; }
+        .muted { opacity: 0.75; }
+        .line { border-top: 1px dashed #333; margin: 8px 0; }
+        h1 { font-size: 16px; margin: 0 0 4px; }
+      </style></head><body>
+      <div class="receipt">
+        <div class="center">
+          <h1>Mocca</h1>
+          <div class="muted">Daily Summary</div>
+          <div class="bold">${dateLabel}</div>
+        </div>
+        <div class="line"></div>
+        ${rows}
+        <div class="line"></div>
+        <div class="center muted">Thank you</div>
+      </div>
+      </body></html>`);
+    win.document.close();
+    win.onload = () => {
+      setTimeout(() => {
+        try {
+          win.focus();
+          win.print();
+          win.close();
+        } catch {
+          toast.error('Unable to open print dialog');
+        }
+      }, 250);
+    };
+  }
+
+  function downloadDayPdf() {
+    if (!daySummary) return;
+    try {
+      const dateIso = daySummary.date || selectedDay;
+      const dateLabel = formatDayLabel(dateIso);
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+      const pageWidth = doc.internal.pageSize.getWidth();
+
+      doc.setFillColor(107, 70, 50);
+      doc.rect(0, 0, pageWidth, 72, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(18);
+      doc.text('Mocca', 40, 32);
+      doc.setFontSize(11);
+      doc.text('Daily Summary', 40, 50);
+      doc.setFontSize(9);
+      doc.text(dateLabel, 40, 64);
+      doc.text(`Generated: ${new Date().toLocaleString('en-PK')}`, pageWidth - 40, 64, {
+        align: 'right',
+      });
+
+      autoTable(doc, {
+        startY: 92,
+        head: [['Metric', 'Value']],
+        body: dayOverviewRows(daySummary),
+        styles: { fontSize: 10, cellPadding: 5 },
+        headStyles: { fillColor: [107, 70, 50], textColor: 255, fontStyle: 'bold' },
+        alternateRowStyles: { fillColor: [248, 243, 236] },
+        margin: { left: 40, right: 40 },
+        columnStyles: { 1: { halign: 'right' } },
+      });
+
+      doc.save(`Daily_Summary_${dateIso}.pdf`);
+    } catch (err) {
+      toast.error(err.message || 'PDF download failed');
+    }
   }
 
   function orderRows() {
@@ -602,6 +767,7 @@ export default function Reports() {
 
           <section className="panel">
             <h3>Daily Breakdown</h3>
+            <p className="muted-copy">Click a day to view cash/card split, discounts, tax, and totals.</p>
             <div className="table-wrap">
               <table>
                 <thead>
@@ -614,7 +780,20 @@ export default function Reports() {
                 </thead>
                 <tbody>
                   {(data.byDay || []).map((row) => (
-                    <tr key={row.day}>
+                    <tr
+                      key={row.day}
+                      className="table-row-clickable"
+                      onClick={() => openDayOverview(row.day)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openDayOverview(row.day);
+                        }
+                      }}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`Open day overview for ${row.day}`}
+                    >
                       <td>{row.day}</td>
                       <td>{row.orders}</td>
                       <td>{formatPKR(row.revenue)}</td>
@@ -634,6 +813,96 @@ export default function Reports() {
           </section>
         </>
       )}
+
+      <Modal
+        open={dayModalOpen}
+        title={`Day Overview · ${formatDayLabel(selectedDay)}`}
+        onClose={closeDayOverview}
+      >
+        {dayLoading && <Loading />}
+        {!dayLoading && dayError && (
+          <div className="empty-state" role="alert">
+            {dayError}
+          </div>
+        )}
+        {!dayLoading && !dayError && daySummary && (
+          <div className="day-overview">
+            <div className="day-overview-meta">
+              <p>
+                <strong>Date</strong>
+                <span>{formatDayLabel(daySummary.date || selectedDay)}</span>
+              </p>
+              <p>
+                <strong>Total orders</strong>
+                <span>{num(daySummary.order_count)}</span>
+              </p>
+            </div>
+
+            <div className="day-overview-grid">
+              <div className="day-overview-card">
+                <p>Cash orders</p>
+                <h4>{num(daySummary.cash_orders)}</h4>
+                <span>{formatPKR(daySummary.cash_total)}</span>
+              </div>
+              <div className="day-overview-card">
+                <p>Card orders</p>
+                <h4>{num(daySummary.card_orders)}</h4>
+                <span>{formatPKR(daySummary.card_total)}</span>
+              </div>
+              {(num(daySummary.other_orders) > 0 || num(daySummary.other_total) > 0) && (
+                <div className="day-overview-card">
+                  <p>Other</p>
+                  <h4>{num(daySummary.other_orders)}</h4>
+                  <span>{formatPKR(daySummary.other_total)}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <tbody>
+                  <tr>
+                    <td>Total discount</td>
+                    <td>{formatPKR(daySummary.total_discount)}</td>
+                  </tr>
+                  <tr>
+                    <td>Total tax</td>
+                    <td>{formatPKR(daySummary.total_tax)}</td>
+                  </tr>
+                  <tr>
+                    <td>Gross sales</td>
+                    <td>{formatPKR(daySummary.gross_sales)}</td>
+                  </tr>
+                  <tr>
+                    <td>
+                      <strong>Net revenue</strong>
+                    </td>
+                    <td>
+                      <strong>{formatPKR(daySummary.net_revenue)}</strong>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Avg ticket</td>
+                    <td>{formatPKR(daySummary.avg_ticket)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div className="modal-actions">
+              <button type="button" className="btn btn-ghost" onClick={printDayReceipt}>
+                <Printer size={16} /> Print Receipt
+              </button>
+              <button type="button" className="btn btn-primary" onClick={downloadDayPdf}>
+                <Download size={16} /> Download PDF
+              </button>
+            </div>
+          </div>
+        )}
+        {!dayLoading && !dayError && !daySummary && (
+          <div className="empty-state">No summary available for this day.</div>
+        )}
+      </Modal>
     </div>
   );
 }

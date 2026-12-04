@@ -1,5 +1,6 @@
 const pool = require('../db/pool');
 const asyncHandler = require('../utils/asyncHandler');
+const { AppError } = require('../utils/errors');
 
 function periodBounds(period = 'week', nowInput) {
   const now = nowInput ? new Date(nowInput) : new Date();
@@ -443,4 +444,80 @@ const resetDashboard = asyncHandler(async (req, res) => {
   });
 });
 
-module.exports = { dashboard, sales, resetDashboard };
+/**
+ * Single-day overview for Admin → Reports → Daily Breakdown row click.
+ * Day bucketing matches sales.byDay: TO_CHAR(created_at, 'YYYY-MM-DD') + status = 'completed'.
+ */
+const dailySummary = asyncHandler(async (req, res) => {
+  const date = String(req.query.date || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    throw new AppError('Query param date is required as YYYY-MM-DD', 400);
+  }
+
+  const result = await pool.query(
+    `SELECT
+       COUNT(*)::int AS order_count,
+       COUNT(*) FILTER (
+         WHERE LOWER(TRIM(payment_method)) = 'cash'
+       )::int AS cash_orders,
+       COUNT(*) FILTER (
+         WHERE LOWER(TRIM(payment_method)) = 'card'
+       )::int AS card_orders,
+       COUNT(*) FILTER (
+         WHERE LOWER(TRIM(COALESCE(payment_method, ''))) NOT IN ('cash', 'card')
+       )::int AS other_orders,
+       COALESCE(SUM(total) FILTER (
+         WHERE LOWER(TRIM(payment_method)) = 'cash'
+       ), 0)::float AS cash_total,
+       COALESCE(SUM(total) FILTER (
+         WHERE LOWER(TRIM(payment_method)) = 'card'
+       ), 0)::float AS card_total,
+       COALESCE(SUM(total) FILTER (
+         WHERE LOWER(TRIM(COALESCE(payment_method, ''))) NOT IN ('cash', 'card')
+       ), 0)::float AS other_total,
+       COALESCE(SUM(subtotal), 0)::float AS gross_sales,
+       COALESCE(SUM(discount_amount), 0)::float AS total_discount,
+       COALESCE(SUM(tax_amount), 0)::float AS total_tax,
+       COALESCE(SUM(total), 0)::float AS net_revenue,
+       COALESCE(AVG(total), 0)::float AS avg_ticket
+     FROM orders
+     WHERE TO_CHAR(created_at, 'YYYY-MM-DD') = $1
+       AND status = 'completed'`,
+    [date]
+  );
+
+  const row = result.rows[0] || {};
+  const orderCount = Number(row.order_count || 0);
+  const cashOrders = Number(row.cash_orders || 0);
+  const cardOrders = Number(row.card_orders || 0);
+  const otherOrders = Number(row.other_orders || 0);
+  const cashTotal = Number(row.cash_total || 0);
+  const cardTotal = Number(row.card_total || 0);
+  const otherTotal = Number(row.other_total || 0);
+  const grossSales = Number(row.gross_sales || 0);
+  const totalDiscount = Number(row.total_discount || 0);
+  const totalTax = Number(row.total_tax || 0);
+  const netRevenue = Number(row.net_revenue || 0);
+  const avgTicket = Number(row.avg_ticket || 0);
+
+  res.json({
+    success: true,
+    data: {
+      date,
+      order_count: orderCount,
+      cash_orders: cashOrders,
+      cash_total: cashTotal,
+      card_orders: cardOrders,
+      card_total: cardTotal,
+      other_orders: otherOrders,
+      other_total: otherTotal,
+      total_discount: totalDiscount,
+      total_tax: totalTax,
+      gross_sales: grossSales,
+      net_revenue: netRevenue,
+      avg_ticket: avgTicket,
+    },
+  });
+});
+
+module.exports = { dashboard, sales, resetDashboard, dailySummary };

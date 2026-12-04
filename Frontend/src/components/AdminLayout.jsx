@@ -186,7 +186,7 @@ export default function AdminLayout() {
             }}
           />
         </header>
-        <main className="admin-content animate-fade-up">
+        <main className="admin-content">
           <Outlet />
         </main>
       </div>

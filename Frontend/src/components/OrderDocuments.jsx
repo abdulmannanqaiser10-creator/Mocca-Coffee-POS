@@ -132,6 +132,28 @@ function buildKotHtml(order, restaurant) {
   </div>`;
 }
 
+function buildSrbBillBlock(order) {
+  const qrLink = order?.srb_qr_code_link || order?.srb?.qr_code_link || '';
+  const srbNo = order?.srb_invoice_id || order?.srb?.srb_invoice_id || '';
+  if (!qrLink && !srbNo) return '';
+  const qrImg = qrLink
+    ? `<div style="margin:8px 0 4px;text-align:center;">
+        <img
+          src="https://api.qrserver.com/v1/create-qr-code/?size=140x140&ecc=M&margin=2&data=${encodeURIComponent(qrLink)}"
+          width="120"
+          height="120"
+          alt="SRB QR"
+          style="display:inline-block;width:120px;height:120px;"
+        />
+      </div>
+      <div class="center muted" style="font-size:10px;">Scan QR to verify</div>`
+    : '';
+  return `<div class="dash"></div>
+    <div class="center bold">SRB INVOICE</div>
+    ${srbNo ? `<div class="center bold" style="margin-top:3px;word-break:break-all;">${srbNo}</div>` : ''}
+    ${qrImg}`;
+}
+
 function buildBillHtml(order, printer, restaurant, symbol) {
   const money = (n) => formatPKR(n, { symbol });
   const showAddress = printer?.show_address !== false;
@@ -173,6 +195,7 @@ function buildBillHtml(order, printer, restaurant, symbol) {
     <div class="row total-row"><span>TOTAL</span><span>${money(order.total)}</span></div>
     <div class="row"><span>Paid (${order.payment_method || 'cash'})</span><span class="bold">${money(order.amount_paid)}</span></div>
     <div class="row"><span>Change</span><span class="bold">${money(order.change_due)}</span></div>
+    ${buildSrbBillBlock(order)}
     <div class="line"></div>
     <div class="center bold">Thank you for dining at Mocca!</div>
     <div class="center muted" style="margin-top:6px;font-weight:700;line-height:1.35;">

@@ -239,6 +239,10 @@ export default function POS() {
           customerName.trim() ||
           customers.find((c) => c.id === customerId)?.name ||
           null,
+        srb_invoice_id: data.data.srb_invoice_id || data.srb?.srb_invoice_id || null,
+        srb_qr_code_link: data.data.srb_qr_code_link || data.srb?.qr_code_link || null,
+        srb_status: data.data.srb_status || data.srb?.status || null,
+        srb: data.srb || null,
       };
       setLastOrder(order);
       setCheckoutOpen(false);

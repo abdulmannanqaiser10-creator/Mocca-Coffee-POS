@@ -5,6 +5,7 @@ const { roundMoney: money } = require('../utils/money');
 const { taxRateForPayment } = require('../utils/tax');
 const { getOpenShift } = require('./shiftsController');
 const { notifyOwnerSale } = require('../services/ownerNotify');
+const { submitOrderToSrb } = require('../services/srbService');
 
 async function nextOrderNumber(client) {
   // Pakistan business date keeps invoice prefixes aligned with store day.
@@ -337,6 +338,29 @@ const create = asyncHandler(async (req, res) => {
       `SELECT * FROM printer_settings WHERE is_default = TRUE LIMIT 1`
     );
 
+    // SRB submit after commit — never rolls back the sale; failures are logged only.
+    let srbResult = { skipped: true, status: 'skipped' };
+    try {
+      srbResult = await submitOrderToSrb({
+        ...order,
+        customer_name: resolvedCustomerName || order.customer_name || null,
+      });
+      if (srbResult?.srb_invoice_id || srbResult?.qr_code_link || srbResult?.status) {
+        order = {
+          ...order,
+          srb_invoice_id: srbResult.srb_invoice_id || order.srb_invoice_id || null,
+          srb_qr_code_link: srbResult.qr_code_link || order.srb_qr_code_link || null,
+          srb_status: srbResult.status || order.srb_status || null,
+        };
+      }
+    } catch (srbErr) {
+      srbResult = {
+        success: false,
+        status: 'failed',
+        message: srbErr.message || 'SRB submission failed',
+      };
+    }
+
     // Owner email after successful save (deduped; never blocks/fails the sale).
     const ownerEmail = await notifyOwnerSale(order.id).catch((err) => ({
       success: false,
@@ -354,6 +378,7 @@ const create = asyncHandler(async (req, res) => {
       },
       printer: printer.rows[0] || null,
       owner_email: ownerEmail,
+      srb: srbResult,
     });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -367,6 +392,20 @@ const create = asyncHandler(async (req, res) => {
           `SELECT * FROM order_items WHERE order_id = $1 ORDER BY item_name`,
           [existing.rows[0].id]
         );
+        // Idempotent SRB: return existing submission; do not resubmit unless missing.
+        let srbResult = {
+          duplicate: true,
+          status: existing.rows[0].srb_status || 'skipped',
+          srb_invoice_id: existing.rows[0].srb_invoice_id || null,
+          qr_code_link: existing.rows[0].srb_qr_code_link || null,
+        };
+        if (!existing.rows[0].srb_invoice_id) {
+          srbResult = await submitOrderToSrb(existing.rows[0]).catch((e) => ({
+            success: false,
+            status: 'failed',
+            message: e.message,
+          }));
+        }
         const ownerEmail = await notifyOwnerSale(existing.rows[0].id).catch((e) => ({
           success: false,
           error: e.message,
@@ -375,8 +414,15 @@ const create = asyncHandler(async (req, res) => {
           success: true,
           message: 'Order already completed',
           duplicate: true,
-          data: { ...existing.rows[0], items: orderItems.rows },
+          data: {
+            ...existing.rows[0],
+            srb_invoice_id: srbResult.srb_invoice_id || existing.rows[0].srb_invoice_id,
+            srb_qr_code_link: srbResult.qr_code_link || existing.rows[0].srb_qr_code_link,
+            srb_status: srbResult.status || existing.rows[0].srb_status,
+            items: orderItems.rows,
+          },
           owner_email: ownerEmail,
+          srb: srbResult,
         });
       }
     }

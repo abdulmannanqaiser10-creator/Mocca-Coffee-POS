@@ -15,6 +15,7 @@ const printers = require('../controllers/printersController');
 const expenses = require('../controllers/expensesController');
 const shifts = require('../controllers/shiftsController');
 const notifications = require('../controllers/notificationsController');
+const srb = require('../controllers/srbController');
 
 const router = express.Router();
 
@@ -89,6 +90,7 @@ router.delete('/branches/:id', authenticate, requireRole('admin'), branches.remo
 
 router.get('/reports/dashboard', authenticate, requireRole('admin'), reports.dashboard);
 router.get('/reports/sales', authenticate, requireRole('admin'), reports.sales);
+router.get('/reports/daily-summary', authenticate, requireRole('admin'), reports.dailySummary);
 router.post('/reports/dashboard/reset', authenticate, requireRole('admin'), reports.resetDashboard);
 
 router.get('/expenses', authenticate, requireRole('admin'), expenses.list);
@@ -98,6 +100,16 @@ router.delete('/expenses/:id', authenticate, requireRole('admin'), expenses.remo
 
 router.get('/settings', authenticate, settings.getAll);
 router.put('/settings', authenticate, requireRole('admin'), settings.update);
+
+router.get('/srb/config', authenticate, requireRole('admin'), srb.getConfig);
+router.put('/srb/config', authenticate, requireRole('admin'), srb.updateConfig);
+router.post('/srb/test-connection', authenticate, requireRole('admin'), srb.testConnection);
+router.get(
+  '/srb/submissions/:orderId',
+  authenticate,
+  requireRole('admin', 'cashier'),
+  srb.getSubmission
+);
 
 router.get(
   '/notifications/email-status',

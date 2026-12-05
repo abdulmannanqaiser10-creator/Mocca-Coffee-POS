@@ -1,16 +1,10 @@
 const pool = require('../db/pool');
 const asyncHandler = require('../utils/asyncHandler');
 
-const SECRET_KEYS = new Set(['smtp_pass', 'srb_pos_pass', 'srb_pos_key']);
+const SECRET_KEYS = new Set(['srb_pos_pass', 'srb_pos_key']);
 
 function publicSettingsMap(rows) {
   const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-  if (map.smtp_pass) {
-    map.smtp_pass_set = 'true';
-    map.smtp_pass = '';
-  } else {
-    map.smtp_pass_set = map.smtp_pass_set || 'false';
-  }
   // Never expose SRB secrets via generic settings endpoints.
   if (map.srb_pos_pass) {
     map.srb_pos_pass_set = 'true';
@@ -36,11 +30,10 @@ const getAll = asyncHandler(async (req, res) => {
 const update = asyncHandler(async (req, res) => {
   const entries = Object.entries(req.body || {});
   for (const [key, value] of entries) {
-    if (key === 'smtp_pass_set' || key === 'srb_pos_pass_set' || key === 'srb_pos_key_set') {
+    if (key === 'srb_pos_pass_set' || key === 'srb_pos_key_set') {
       continue;
     }
     // Empty password field means "keep existing secret".
-    if (key === 'smtp_pass' && (!value || !String(value).trim())) continue;
     if (key === 'srb_pos_pass' && (!value || !String(value).trim())) continue;
     if (key === 'srb_pos_key' && (!value || !String(value).trim())) continue;
     // SRB secrets are managed via /api/srb/config (encrypted). Skip raw writes here.

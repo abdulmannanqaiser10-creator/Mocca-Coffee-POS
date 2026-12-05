@@ -10,7 +10,8 @@
     "migrate": "node src/db/migrate.js",
     "seed": "node src/db/seed.js",
     "import:menu": "node src/db/importMoccaMenu.js",
-    "setup": "node src/db/migrate.js && node src/db/seed.js && node src/db/importMoccaMenu.js"
+    "seed:demo-inventory": "node src/db/seedDemoInventoryRecipes.js",
+    "setup": "node src/db/migrate.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -19,10 +20,12 @@
     "express": "^4.21.2",
     "express-validator": "^7.2.1",
     "jsonwebtoken": "^9.0.2",
-    "nodemailer": "^6.9.16",
+    "mocca-pos": "file:..",
+    "pdf-parse": "^2.4.5",
+    "pdfjs-dist": "^6.5.438",
     "pg": "^8.13.1"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20.19.0"
   }
 }

@@ -28,11 +28,6 @@ export default function Settings() {
     currency_symbol: 'Rs.',
     receipt_header: '',
     receipt_footer: '',
-    owner_email: 'moccadaraz@gmail.com',
-    owner_email_enabled: 'true',
-    smtp_user: 'moccadaraz@gmail.com',
-    smtp_pass: '',
-    smtp_pass_set: 'false',
   });
   const [pins, setPins] = useState({ admin_pin: '', cashier_pin: '' });
   const [srb, setSrb] = useState(EMPTY_SRB);
@@ -66,17 +61,13 @@ export default function Settings() {
         ...form,
         currency: form.currency || 'PKR',
         currency_symbol: form.currency_symbol || 'Rs.',
-        // Default/reference only — live tax is payment-based (cash 8%, card 15%)
+        // Default/reference only — live tax is payment-based (cash 16%, card 8%)
         tax_rate: String(form.tax_rate || '0.08'),
       };
-      // Do not overwrite stored App Password with an empty field.
-      if (!String(payload.smtp_pass || '').trim()) delete payload.smtp_pass;
-      delete payload.smtp_pass_set;
       const { data } = await api.put('/settings', payload);
       setForm((prev) => ({
         ...prev,
         ...data.data,
-        smtp_pass: '',
       }));
       toast.success('Settings saved');
     } catch (err) {
@@ -148,7 +139,7 @@ export default function Settings() {
             value={form.tax_rate}
             onChange={(e) => setForm({ ...form, tax_rate: e.target.value })}
           />
-          <small className="muted-copy">Live POS tax: Cash 15% · Card 8%</small>
+          <small className="muted-copy">Live POS tax: Cash 16% · Card 8%</small>
         </label>
         <label>
           Currency
@@ -174,52 +165,6 @@ export default function Settings() {
             value={form.receipt_footer}
             onChange={(e) => setForm({ ...form, receipt_footer: e.target.value })}
           />
-        </label>
-        <label>
-          Owner notification email
-          <input
-            type="email"
-            value={form.owner_email || ''}
-            onChange={(e) => setForm({ ...form, owner_email: e.target.value })}
-            placeholder="moccadaraz@gmail.com"
-          />
-        </label>
-        <label>
-          Owner emails enabled
-          <select
-            value={form.owner_email_enabled === 'false' ? 'false' : 'true'}
-            onChange={(e) => setForm({ ...form, owner_email_enabled: e.target.value })}
-          >
-            <option value="true">Enabled</option>
-            <option value="false">Disabled</option>
-          </select>
-        </label>
-        <label>
-          Gmail SMTP user
-          <input
-            type="email"
-            value={form.smtp_user || ''}
-            onChange={(e) => setForm({ ...form, smtp_user: e.target.value })}
-            placeholder="moccadaraz@gmail.com"
-          />
-        </label>
-        <label>
-          Gmail App Password
-          <input
-            type="password"
-            autoComplete="new-password"
-            value={form.smtp_pass || ''}
-            onChange={(e) => setForm({ ...form, smtp_pass: e.target.value })}
-            placeholder={
-              form.smtp_pass_set === 'true'
-                ? '•••••••• (saved — enter new to replace)'
-                : '16-character Google App Password'
-            }
-          />
-          <small className="muted-copy">
-            Google Account → Security → 2-Step Verification → App passwords. Normal Gmail
-            passwords are rejected by SMTP.
-          </small>
         </label>
         <button type="submit" className="btn btn-primary full" disabled={saving}>
           {saving ? 'Saving...' : 'Save Settings'}

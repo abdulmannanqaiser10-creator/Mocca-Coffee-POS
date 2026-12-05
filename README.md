@@ -10,22 +10,17 @@ Production-ready restaurant Point of Sale system with separate **Backend** and *
 - Thermal receipt printing (58mm / 80mm) via browser print
 - Inventory stock tracking synchronized with sales
 
-## Default PINs (seeded, hashed in DB)
-
-| Role    | PIN  |
-|---------|------|
-| Cashier | 1234 |
-| Admin   | 2468 |
-
 ## Local development
+
+Requires Node.js 20.19 or newer.
 
 ```bash
 # 1) Install dependencies
 npm run install:all
 
-# 2) Configure Backend/.env with DATABASE_URL and JWT_SECRET
+# 2) Copy Backend/.env.example to Backend/.env and set DATABASE_URL and JWT_SECRET
 
-# 3) Migrate + seed Neon database
+# 3) Apply schema migrations only (does not seed users or replace menu data)
 npm run setup:db
 
 # 4) Start API (port 5000)
@@ -37,11 +32,13 @@ npm run dev:frontend
 
 Open `http://localhost:5173`
 
+The seed and menu-import commands are deliberately not part of setup: the seed creates starter records and default PINs, while the menu importer replaces unlisted catalog rows. Only run either explicitly after reviewing its effects. A newly migrated empty database needs real branch, staff, and catalog data before users can sign in or use the POS.
+
 ## Environment
 
 ### Backend `.env`
 
-- `DATABASE_URL` – Neon PostgreSQL connection string
+- `DATABASE_URL` – Neon PostgreSQL connection string (use `sslmode=verify-full`; keep credentials only in `.env`, never in source)
 - `JWT_SECRET` – signing secret
 - `CORS_ORIGIN` – allowed frontend origin(s), comma-separated
 - `TAX_RATE`, `RESTAURANT_NAME`

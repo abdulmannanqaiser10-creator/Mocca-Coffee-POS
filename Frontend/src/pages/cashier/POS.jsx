@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Search,
@@ -14,6 +14,7 @@ import {
   Settings,
   Printer,
   X,
+  Gift,
 } from 'lucide-react';
 import api from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
@@ -22,15 +23,21 @@ import OrderDocuments from '../../components/OrderDocuments';
 import SizeSelectModal from '../../components/SizeSelectModal';
 import PosPrinterSettings from '../../components/PosPrinterSettings';
 import BrandLogo from '../../components/BrandLogo';
+import MenuImage from '../../components/MenuImage';
 import Loading from '../../components/Loading';
 import Modal from '../../components/Modal';
 import { formatPKR, moneyParts, roundMoney, CURRENCY_SYMBOL } from '../../utils/currency';
-import { deliverOwnerEmailFallback } from '../../utils/ownerEmail';
 
-const PAYMENT_METHODS = ['cash', 'card', 'mobile', 'other'];
+const PAYMENT_METHODS = ['cash', 'card', 'other'];
+const REDEEM_POINTS = 10;
+const REDEEM_PERCENT = 5;
 
 function lineKey(menuItemId, sizeId) {
   return `${menuItemId}::${sizeId || 'base'}`;
+}
+
+function normalizePhone(value) {
+  return String(value || '').replace(/[^\d+]/g, '').trim();
 }
 
 export default function POS() {
@@ -39,12 +46,16 @@ export default function POS() {
   const navigate = useNavigate();
   const docsRef = useRef(null);
   const checkoutLock = useRef(false);
+  const phoneLookupTimer = useRef(null);
+  const bootstrapped = useRef(false);
 
   const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState([]);
   const [items, setItems] = useState([]);
   const [settings, setSettings] = useState({});
   const [printConfig, setPrintConfig] = useState(null);
+  const [shift, setShift] = useState(null);
+  const [shiftChecked, setShiftChecked] = useState(false);
   const [activeCategory, setActiveCategory] = useState('all');
   const [search, setSearch] = useState('');
   const [cart, setCart] = useState([]);
@@ -53,52 +64,173 @@ export default function POS() {
   const [discountAmount, setDiscountAmount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [amountPaid, setAmountPaid] = useState('');
-  const [customerId, setCustomerId] = useState('');
   const [customerName, setCustomerName] = useState('');
-  const [customers, setCustomers] = useState([]);
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [rewardBalance, setRewardBalance] = useState(null);
+  const [rewardLoading, setRewardLoading] = useState(false);
+  const [redeemRewards, setRedeemRewards] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [lastOrder, setLastOrder] = useState(null);
   const [sizeItem, setSizeItem] = useState(null);
+  const [digitalInbox, setDigitalInbox] = useState({ orders: [], service_requests: [] });
+  const seenDigitalIds = useRef(new Set());
 
-  // Payment-based sales tax: cash 16%, card 8%
   const taxRate = paymentMethod === 'card' ? 0.08 : 0.16;
   const symbol = settings.currency_symbol || CURRENCY_SYMBOL;
   const billPrinter = printConfig?.billPrinter || null;
   const kotPrinter = printConfig?.kotPrinter || null;
   const printer = billPrinter || kotPrinter;
   const printMode = printConfig?.printMode || 'separate';
+  const shiftOpen = Boolean(shift?.id);
 
-  async function loadData() {
-    setLoading(true);
-    try {
-      const [catRes, menuRes, settingsRes, cfgRes, customersRes] = await Promise.all([
+  const loadCatalog = useCallback(async ({ full = false } = {}) => {
+    const calls = [
+      api.get('/menu', { params: { active: 'true' } }),
+      api.get('/shifts/current'),
+    ];
+    if (full || !bootstrapped.current) {
+      calls.push(
         api.get('/categories', { params: { active: 'true' } }),
-        api.get('/menu', { params: { active: 'true' } }),
         api.get('/settings'),
-        api.get('/printers-config'),
-        api.get('/customers'),
-      ]);
-      setCategories(catRes.data.data);
-      setItems(menuRes.data.data);
-      setSettings(settingsRes.data.data);
-      setPrintConfig(cfgRes.data.data);
-      setCustomers(customersRes.data.data);
-    } catch (err) {
-      toast.error(err.message);
-    } finally {
-      setLoading(false);
+        api.get('/printers-config')
+      );
     }
-  }
+    const results = await Promise.all(calls);
+    setItems(results[0].data.data || []);
+    setShift(results[1].data.data || null);
+    setShiftChecked(true);
+    if (full || !bootstrapped.current) {
+      setCategories(results[2].data.data || []);
+      setSettings(results[3].data.data || {});
+      setPrintConfig(results[4].data.data || null);
+      bootstrapped.current = true;
+    }
+  }, []);
 
   useEffect(() => {
-    loadData();
-  }, []);
+    let cancelled = false;
+    (async () => {
+      setLoading(true);
+      try {
+        await loadCatalog({ full: true });
+      } catch (err) {
+        if (!cancelled) toast.error(err.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadCatalog, toast]);
 
   useEffect(() => {
     if (cart.length > 0) setCartOpen(true);
   }, [cart.length]);
+
+  // Poll digital-menu guest orders / waiter / bill requests
+  useEffect(() => {
+    let cancelled = false;
+    function playChime() {
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = new Ctx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = 880;
+        gain.gain.value = 0.05;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => {
+          osc.stop();
+          ctx.close();
+        }, 180);
+      } catch {
+        /* ignore */
+      }
+    }
+
+    async function poll() {
+      try {
+        const { data } = await api.get('/digital-menu/inbox');
+        if (cancelled) return;
+        const payload = data.data || { orders: [], service_requests: [] };
+        setDigitalInbox(payload);
+        const freshOrders = (payload.orders || []).filter(
+          (o) => o.status === 'pending' && !seenDigitalIds.current.has(`o:${o.id}`)
+        );
+        const freshReqs = (payload.service_requests || []).filter(
+          (r) => r.status === 'pending' && !seenDigitalIds.current.has(`r:${r.id}`)
+        );
+        if (freshOrders.length || freshReqs.length) {
+          playChime();
+          freshOrders.forEach((o) => {
+            seenDigitalIds.current.add(`o:${o.id}`);
+            toast.success(
+              `Digital order ${o.order_number} · ${
+                o.dining_type === 'takeaway' ? 'Takeaway' : `Table ${o.table_number}`
+              }`
+            );
+          });
+          freshReqs.forEach((r) => {
+            seenDigitalIds.current.add(`r:${r.id}`);
+            toast.info(
+              r.request_type === 'request_bill'
+                ? `Bill requested · Table ${r.table_number || '—'}`
+                : `Waiter called · Table ${r.table_number || '—'}`
+            );
+          });
+          const orderIds = freshOrders.map((o) => o.id);
+          const requestIds = freshReqs.map((r) => r.id);
+          if (orderIds.length || requestIds.length) {
+            api.post('/digital-menu/inbox/seen', { order_ids: orderIds, request_ids: requestIds }).catch(() => {});
+          }
+        }
+      } catch {
+        /* inbox optional while offline */
+      }
+    }
+
+    poll();
+    const timer = setInterval(poll, 8000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [toast]);
+
+  useEffect(() => {
+    if (phoneLookupTimer.current) clearTimeout(phoneLookupTimer.current);
+    const phone = normalizePhone(customerPhone);
+    setRedeemRewards(false);
+    if (phone.length < 10) {
+      setRewardBalance(null);
+      return undefined;
+    }
+    phoneLookupTimer.current = setTimeout(async () => {
+      setRewardLoading(true);
+      try {
+        const { data } = await api.get('/rewards/lookup', { params: { phone } });
+        setRewardBalance(Number(data.data?.balance ?? data.data?.customer?.reward_points ?? 0));
+        const foundName = data.data?.customer?.name;
+        if (foundName && !customerName.trim()) {
+          setCustomerName(foundName);
+        }
+      } catch {
+        setRewardBalance(0);
+      } finally {
+        setRewardLoading(false);
+      }
+    }, 350);
+    return () => {
+      if (phoneLookupTimer.current) clearTimeout(phoneLookupTimer.current);
+    };
+  }, [customerPhone]);
 
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
@@ -112,21 +244,51 @@ export default function POS() {
     });
   }, [items, activeCategory, search]);
 
+  const cartSubtotal = useMemo(
+    () => cart.reduce((sum, line) => sum + roundMoney(line.unit_price * line.quantity), 0),
+    [cart]
+  );
+
+  const baseTotals = useMemo(
+    () => moneyParts(cartSubtotal, discountAmount, discountPercent, taxRate),
+    [cartSubtotal, discountAmount, discountPercent, taxRate]
+  );
+
+  const rewardDiscount = useMemo(() => {
+    if (!redeemRewards) return 0;
+    const afterManual = roundMoney(baseTotals.subtotal - baseTotals.discount);
+    return roundMoney((afterManual * REDEEM_PERCENT) / 100);
+  }, [redeemRewards, baseTotals]);
+
   const totals = useMemo(() => {
-    const subtotal = cart.reduce(
-      (sum, line) => sum + roundMoney(line.unit_price * line.quantity),
-      0
-    );
-    return moneyParts(subtotal, discountAmount, discountPercent, taxRate);
-  }, [cart, discountAmount, discountPercent, taxRate, paymentMethod]);
+    const afterReward = roundMoney(Math.max(0, baseTotals.subtotal - baseTotals.discount - rewardDiscount));
+    const tax = roundMoney(afterReward * taxRate);
+    return {
+      subtotal: baseTotals.subtotal,
+      discount: baseTotals.discount,
+      rewardDiscount,
+      tax,
+      total: roundMoney(afterReward + tax),
+    };
+  }, [baseTotals, rewardDiscount, taxRate]);
+
+  function requireShift() {
+    if (!shiftOpen) {
+      toast.error('Please Open Shift');
+      return false;
+    }
+    return true;
+  }
 
   function handleItemClick(item) {
+    if (!requireShift()) return;
     if (item.track_inventory && Number(item.stock_quantity) <= 0) {
       toast.error(`${item.name} is out of stock`);
       return;
     }
-    const sizes = item.sizes || [];
-    if (sizes.length > 1) {
+    const sizes = Array.isArray(item.sizes) ? item.sizes : [];
+    // 2+ sizes → Select Size popup. 0–1 sizes → add directly (no popup).
+    if (sizes.length >= 2) {
       setSizeItem(item);
       return;
     }
@@ -137,7 +299,17 @@ export default function POS() {
     addSizedLine(item, null, 1, null);
   }
 
+  function cartLineDisplayName(item, size) {
+    const sizeCount = Array.isArray(item.sizes) ? item.sizes.length : 0;
+    // Only show "(Size)" when the cashier actually chose among multiple sizes.
+    if (sizeCount >= 2 && size?.size_name) {
+      return `${item.name} (${size.size_name})`;
+    }
+    return item.name;
+  }
+
   function addSizedLine(item, size, quantity = 1, notes = null) {
+    if (!requireShift()) return;
     const key = lineKey(item.id, size?.id);
     setCart((prev) => {
       const existing = prev.find((l) => l.key === key && (l.notes || null) === (notes || null));
@@ -157,14 +329,16 @@ export default function POS() {
           key,
           menu_item_id: item.id,
           size_id: size?.id || null,
+          // Keep size fields for pricing/API even when label is hidden (single-size items).
           size_name: size?.size_name || null,
-          name: size ? `${item.name} (${size.size_name})` : item.name,
+          name: cartLineDisplayName(item, size),
           unit_price: Number(size?.price ?? item.price),
           quantity,
           notes,
           stock_quantity: Number(item.stock_quantity),
           track_inventory: item.track_inventory,
           image_url: item.image_url,
+          size_choice: Array.isArray(item.sizes) && item.sizes.length >= 2,
         },
       ];
     });
@@ -172,6 +346,7 @@ export default function POS() {
   }
 
   function updateQty(key, notes, delta) {
+    if (!requireShift()) return;
     setCart((prev) =>
       prev
         .map((l) => {
@@ -192,6 +367,7 @@ export default function POS() {
   }
 
   function openCheckout() {
+    if (!requireShift()) return;
     if (!cart.length) {
       toast.error('Cart is empty');
       return;
@@ -202,9 +378,14 @@ export default function POS() {
 
   async function completeOrder() {
     if (submitting || checkoutLock.current) return;
+    if (!requireShift()) return;
     const paid = roundMoney(amountPaid);
     if (Number.isNaN(paid) || paid < totals.total) {
       toast.error('Amount paid must cover the total');
+      return;
+    }
+    if (redeemRewards && (rewardBalance == null || rewardBalance < REDEEM_POINTS)) {
+      toast.error(`Need ${REDEEM_POINTS} points to redeem`);
       return;
     }
 
@@ -221,55 +402,74 @@ export default function POS() {
           quantity: l.quantity,
           notes: l.notes,
         })),
-        customer_id: customerId || null,
         customer_name: customerName.trim() || undefined,
+        customer_phone: normalizePhone(customerPhone) || undefined,
         discount_amount: Number(discountAmount) || 0,
         discount_percent: Number(discountPercent) || 0,
         payment_method: paymentMethod,
         amount_paid: paid,
         tax_rate: taxRate,
+        redeem_rewards: Boolean(redeemRewards),
         client_request_id: clientRequestId,
       });
 
       const order = {
         ...data.data,
         cashier_name: user?.name,
-        customer_name:
-          data.data.customer_name ||
-          customerName.trim() ||
-          customers.find((c) => c.id === customerId)?.name ||
-          null,
+        customer_name: data.data.customer_name || customerName.trim() || null,
+        customer_phone: data.data.customer_phone || normalizePhone(customerPhone) || null,
+        reward_discount_amount: data.data.reward_discount_amount || rewardDiscount,
         srb_invoice_id: data.data.srb_invoice_id || data.srb?.srb_invoice_id || null,
         srb_qr_code_link: data.data.srb_qr_code_link || data.srb?.qr_code_link || null,
         srb_status: data.data.srb_status || data.srb?.status || null,
         srb: data.srb || null,
       };
+
+      // Capture sold qty before clearing cart for instant local stock update.
+      const soldById = new Map();
+      for (const line of cart) {
+        soldById.set(
+          line.menu_item_id,
+          (soldById.get(line.menu_item_id) || 0) + Number(line.quantity || 0)
+        );
+      }
+
       setLastOrder(order);
       setCheckoutOpen(false);
       setCart([]);
       setCartOpen(false);
       setDiscountAmount(0);
       setDiscountPercent(0);
-      setCustomerId('');
       setCustomerName('');
+      setCustomerPhone('');
+      setRewardBalance(null);
+      setRedeemRewards(false);
+      setItems((prev) =>
+        prev.map((item) => {
+          const sold = soldById.get(item.id);
+          if (!sold || !item.track_inventory) return item;
+          return {
+            ...item,
+            stock_quantity: Math.max(0, Number(item.stock_quantity || 0) - sold),
+          };
+        })
+      );
       toast.success(
         data.duplicate
           ? `Order ${order.order_number} already completed`
           : `Order ${order.order_number} completed`
       );
+      if (Array.isArray(data.stock_warnings) && data.stock_warnings.length) {
+        data.stock_warnings.slice(0, 3).forEach((w) => toast.error(w));
+      }
 
-      // Release the Confirm button immediately — never wait on print dialogs.
       setSubmitting(false);
       checkoutLock.current = false;
 
-      // Fire print + email without blocking checkout UI.
-      (async () => {
+      // Print immediately — do not wait for SRB, email, or catalog refresh.
+      queueMicrotask(async () => {
         try {
-          let printerApi = docsRef.current;
-          for (let i = 0; i < 10 && !printerApi?.printAll; i += 1) {
-            await new Promise((r) => setTimeout(r, 40));
-            printerApi = docsRef.current;
-          }
+          const printerApi = docsRef.current;
           if (!printerApi?.printAll) {
             throw new Error('Printer module not ready. Use Print KOT / Print Bill to retry.');
           }
@@ -285,29 +485,9 @@ export default function POS() {
           toast.error(err.message || 'Print failed. Use Print KOT / Print Bill to retry.');
         }
 
-        try {
-          const ownerEmail = await deliverOwnerEmailFallback(data.owner_email);
-          if (ownerEmail?.success && !ownerEmail?.duplicate) {
-            toast.success(ownerEmail.message || 'Owner sale email sent');
-          } else if (ownerEmail?.duplicate) {
-            toast.info(ownerEmail.message || 'Owner email already sent for this sale');
-          } else if (ownerEmail?.needsActivation) {
-            toast.error(
-              ownerEmail.error || ownerEmail.message || 'Activate FormSubmit from Gmail first'
-            );
-          } else if (ownerEmail?.error) {
-            toast.error(`Owner email failed: ${ownerEmail.error}`);
-          }
-        } catch {
-          /* email must never break checkout/print */
-        }
-
-        try {
-          await loadData();
-        } catch {
-          /* ignore refresh errors */
-        }
-      })();
+        // Background refresh only — never blocks printing
+        loadCatalog({ full: false }).catch(() => {});
+      });
     } catch (err) {
       toast.error(err.message);
       setSubmitting(false);
@@ -341,22 +521,10 @@ export default function POS() {
     }
   }
 
-  async function reprintLast() {
-    if (!lastOrder) {
-      toast.info('No recent order to reprint');
-      return;
-    }
-    try {
-      await docsRef.current?.reprint();
-      toast.success('KOT and bill reprinted');
-    } catch (err) {
-      toast.error(err.message || 'Print failed');
-    }
-  }
-
   if (loading) return <Loading label="Loading POS..." variant="pos" />;
 
   const showCart = cartOpen && cart.length > 0;
+  const canRedeem = Number(rewardBalance || 0) >= REDEEM_POINTS;
 
   return (
     <div className={`pos-shell ${showCart ? 'cart-visible' : 'cart-hidden'}`}>
@@ -367,6 +535,7 @@ export default function POS() {
             <strong>MOCCA POS</strong>
             <small>
               {user?.name} · Cashier · PKR
+              {shiftChecked && !shiftOpen ? ' · Shift closed' : ''}
             </small>
           </div>
         </div>
@@ -402,9 +571,6 @@ export default function POS() {
           <button type="button" className="btn btn-ghost" onClick={printKot} disabled={!lastOrder}>
             <Printer size={16} /> Print KOT
           </button>
-          <button type="button" className="btn btn-ghost" onClick={reprintLast} disabled={!lastOrder}>
-            Reprint
-          </button>
           <button
             type="button"
             className="btn btn-ghost"
@@ -417,6 +583,25 @@ export default function POS() {
           </button>
         </div>
       </header>
+
+      {shiftChecked && !shiftOpen && (
+        <div className="pos-shift-banner" role="status">
+          Please Open Shift before selling. Use <strong>Opening</strong> in the navbar.
+        </div>
+      )}
+
+      {(digitalInbox.pending_orders > 0 || digitalInbox.pending_requests > 0) && (
+        <div className="pos-shift-banner" role="status">
+          Digital menu:{' '}
+          {digitalInbox.pending_orders > 0
+            ? `${digitalInbox.pending_orders} new order(s)`
+            : null}
+          {digitalInbox.pending_orders > 0 && digitalInbox.pending_requests > 0 ? ' · ' : null}
+          {digitalInbox.pending_requests > 0
+            ? `${digitalInbox.pending_requests} waiter/bill request(s)`
+            : null}
+        </div>
+      )}
 
       <div className="pos-workspace">
         <section className="pos-catalog">
@@ -452,53 +637,38 @@ export default function POS() {
                 </button>
               ))}
             </div>
-            {activeCategory !== 'all' && (
-              <div className="category-banner">
-                <div>
-                  <strong>{categories.find((c) => c.id === activeCategory)?.name}</strong>
-                  <p>{categories.find((c) => c.id === activeCategory)?.description}</p>
-                </div>
-                <span>{filteredItems.length} items</span>
-              </div>
-            )}
           </div>
 
           <div className="pos-catalog-scroll">
             <div className="menu-grid">
               {filteredItems.map((item, idx) => {
-                const sizes = item.sizes || [];
+                const sizes = Array.isArray(item.sizes) ? item.sizes : [];
+                const multiSize = sizes.length > 1;
                 const fromPrice = item.display_price ?? item.price;
+                const accent = (idx % 5) + 1;
                 return (
                   <button
                     key={item.id}
                     type="button"
-                    className="menu-card animate-fade-up"
-                    style={{ animationDelay: `${Math.min(idx, 12) * 30}ms` }}
+                    className={`menu-card menu-card-accent-${accent} animate-fade-up ${!shiftOpen ? 'is-disabled' : ''}`}
+                    style={{ animationDelay: `${Math.min(idx, 12) * 20}ms` }}
                     onClick={() => handleItemClick(item)}
                   >
-                    <div
-                      className="menu-card-image"
-                      style={{
-                        backgroundImage: `url(${item.image_url || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=400&h=300&fit=crop'})`,
-                      }}
-                    >
+                    <div className="menu-card-image">
+                      <MenuImage src={item.image_url} alt={item.name} />
+                      {multiSize && <span className="size-badge">{sizes.length} sizes</span>}
                       <span className="price-pill">
-                        {sizes.length > 1
+                        {multiSize
                           ? `from ${formatPKR(fromPrice, { symbol })}`
                           : formatPKR(fromPrice, { symbol })}
                       </span>
-                      {sizes.length > 1 && <span className="size-badge">{sizes.length} sizes</span>}
                     </div>
                     <div className="menu-card-body">
                       <strong>{item.name}</strong>
                       <p>{item.description}</p>
                       <div className="menu-card-meta">
                         <small className="category-tag">{item.category_name}</small>
-                        <small>
-                          {item.track_inventory
-                            ? `Stock ${Math.max(0, Math.floor(Number(item.stock_quantity)))}`
-                            : 'Always available'}
-                        </small>
+                        {multiSize ? <small className="menu-card-sizes">Select size</small> : null}
                       </div>
                     </div>
                   </button>
@@ -600,6 +770,12 @@ export default function POS() {
                 <span>Discount</span>
                 <span>-{formatPKR(totals.discount, { symbol })}</span>
               </div>
+              {rewardDiscount > 0 && (
+                <div className="summary-row">
+                  <span>Rewards (5%)</span>
+                  <span>-{formatPKR(rewardDiscount, { symbol })}</span>
+                </div>
+              )}
               <div className="summary-row">
                 <span>Sales Tax ({(taxRate * 100).toFixed(0)}%)</span>
                 <span>{formatPKR(totals.tax, { symbol })}</span>
@@ -636,35 +812,60 @@ export default function POS() {
               value={customerName}
               placeholder="Enter customer name"
               maxLength={150}
-              onChange={(e) => {
-                const next = e.target.value;
-                setCustomerName(next);
-                if (customerId) {
-                  const selected = customers.find((c) => c.id === customerId);
-                  if (selected && selected.name !== next) setCustomerId('');
-                }
-              }}
+              onChange={(e) => setCustomerName(e.target.value)}
             />
           </label>
           <label>
-            Saved customer
-            <select
-              value={customerId}
-              onChange={(e) => {
-                const id = e.target.value;
-                setCustomerId(id);
-                const selected = customers.find((c) => c.id === id);
-                setCustomerName(selected?.name || '');
-              }}
-            >
-              <option value="">Walk-in / new name above</option>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            Phone Number
+            <input
+              type="tel"
+              value={customerPhone}
+              placeholder="03XXXXXXXXX"
+              maxLength={20}
+              onChange={(e) => setCustomerPhone(e.target.value)}
+            />
           </label>
+          <div className="reward-balance-box">
+            <Gift size={16} />
+            <div>
+              <strong>Available reward points</strong>
+              <p>
+                {rewardLoading
+                  ? 'Looking up…'
+                  : rewardBalance == null
+                    ? 'Enter phone number to view points'
+                    : `${rewardBalance} pts`}
+              </p>
+            </div>
+          </div>
+          {canRedeem && (
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={redeemRewards}
+                onChange={(e) => {
+                  const on = e.target.checked;
+                  setRedeemRewards(on);
+                  const nextReward = on
+                    ? roundMoney(
+                        ((baseTotals.subtotal - baseTotals.discount) * REDEEM_PERCENT) / 100
+                      )
+                    : 0;
+                  const after = roundMoney(
+                    Math.max(0, baseTotals.subtotal - baseTotals.discount - nextReward)
+                  );
+                  const tax = roundMoney(after * taxRate);
+                  setAmountPaid(String(roundMoney(after + tax)));
+                }}
+              />
+              Redeem {REDEEM_POINTS} points for {REDEEM_PERCENT}% discount (
+              {formatPKR(
+                roundMoney(((baseTotals.subtotal - baseTotals.discount) * REDEEM_PERCENT) / 100),
+                { symbol }
+              )}
+              )
+            </label>
+          )}
           <label>
             Payment method
             <select
@@ -673,13 +874,11 @@ export default function POS() {
                 const next = e.target.value;
                 setPaymentMethod(next);
                 const nextTax = next === 'card' ? 0.08 : 0.16;
-                const nextTotals = moneyParts(
-                  cart.reduce((sum, line) => sum + roundMoney(line.unit_price * line.quantity), 0),
-                  discountAmount,
-                  discountPercent,
-                  nextTax
+                const after = roundMoney(
+                  Math.max(0, baseTotals.subtotal - baseTotals.discount - (redeemRewards ? rewardDiscount : 0))
                 );
-                setAmountPaid(String(nextTotals.total));
+                const tax = roundMoney(after * nextTax);
+                setAmountPaid(String(roundMoney(after + tax)));
               }}
             >
               {PAYMENT_METHODS.map((m) => (
@@ -690,6 +889,12 @@ export default function POS() {
               ))}
             </select>
           </label>
+          {rewardDiscount > 0 && (
+            <div className="summary-row">
+              <span>Rewards discount</span>
+              <span>-{formatPKR(rewardDiscount, { symbol })}</span>
+            </div>
+          )}
           <div className="summary-row">
             <span>Sales Tax ({(taxRate * 100).toFixed(0)}%)</span>
             <span>{formatPKR(totals.tax, { symbol })}</span>

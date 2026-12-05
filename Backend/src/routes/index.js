@@ -1,5 +1,7 @@
 const express = require('express');
 const { authenticate, requireRole } = require('../middleware/auth');
+const asyncHandler = require('../utils/asyncHandler');
+const pool = require('../db/pool');
 
 const auth = require('../controllers/authController');
 const categories = require('../controllers/categoriesController');
@@ -14,14 +16,29 @@ const settings = require('../controllers/settingsController');
 const printers = require('../controllers/printersController');
 const expenses = require('../controllers/expensesController');
 const shifts = require('../controllers/shiftsController');
-const notifications = require('../controllers/notificationsController');
 const srb = require('../controllers/srbController');
-
+const ingredients = require('../controllers/ingredientsController');
+const suppliers = require('../controllers/suppliersController');
+const purchases = require('../controllers/purchasesController');
+const recipes = require('../controllers/recipesController');
+const tables = require('../controllers/tablesController');
+const rewards = require('../controllers/rewardsController');
+const digitalMenu = require('../controllers/digitalMenuController');
+const inventoryBuild = require('../controllers/inventoryBuildController');
 const router = express.Router();
 
-router.get('/health', (req, res) => {
-  res.json({ success: true, message: 'Mocca POS API is running', time: new Date().toISOString() });
-});
+router.get(
+  '/health',
+  asyncHandler(async (req, res) => {
+    await pool.query('SELECT 1');
+    res.json({
+      success: true,
+      message: 'Mocca POS API is running',
+      database: 'connected',
+      time: new Date().toISOString(),
+    });
+  })
+);
 
 router.post('/auth/login', auth.login);
 router.get('/auth/me', authenticate, auth.me);
@@ -39,8 +56,17 @@ router.put('/menu/:id', authenticate, requireRole('admin'), menu.update);
 router.delete('/menu/:id', authenticate, requireRole('admin'), menu.remove);
 
 router.get('/orders', authenticate, orders.list);
+router.get('/orders/admin', authenticate, requireRole('admin'), orders.adminList);
+router.get('/orders/admin/:id', authenticate, requireRole('admin'), orders.adminGetOne);
+router.delete('/orders/admin/:id', authenticate, requireRole('admin'), orders.adminSoftDelete);
 router.get('/orders/:id', authenticate, orders.getOne);
 router.post('/orders', authenticate, requireRole('admin', 'cashier'), orders.create);
+router.post(
+  '/orders/:id/cancel',
+  authenticate,
+  requireRole('admin', 'cashier'),
+  orders.cancel
+);
 
 router.get('/shifts/today-sales', authenticate, requireRole('admin', 'cashier'), shifts.todaySales);
 router.get('/shifts/current', authenticate, requireRole('admin', 'cashier'), shifts.current);
@@ -111,25 +137,6 @@ router.get(
   srb.getSubmission
 );
 
-router.get(
-  '/notifications/email-status',
-  authenticate,
-  requireRole('admin', 'cashier'),
-  notifications.status
-);
-router.post(
-  '/notifications/test-email',
-  authenticate,
-  requireRole('admin', 'cashier'),
-  notifications.testEmail
-);
-router.post(
-  '/notifications/mark-sent',
-  authenticate,
-  requireRole('admin', 'cashier'),
-  notifications.markSent
-);
-
 router.get('/printers', authenticate, printers.list);
 router.post('/printers', authenticate, requireRole('admin', 'cashier'), printers.create);
 router.put('/printers/:id', authenticate, requireRole('admin', 'cashier'), printers.update);
@@ -138,5 +145,88 @@ router.get('/printers/:id/test', authenticate, requireRole('admin', 'cashier'), 
 router.get('/printers-test', authenticate, requireRole('admin', 'cashier'), printers.testPayload);
 router.put('/printers-config', authenticate, requireRole('admin', 'cashier'), printers.saveConfig);
 router.get('/printers-config', authenticate, requireRole('admin', 'cashier'), printers.getConfig);
+
+// Public digital menu (no auth)
+router.get('/digital-menu/t/:tableNumber', digitalMenu.publicGetByTable);
+router.post('/digital-menu/orders', digitalMenu.publicPlaceOrder);
+router.post('/digital-menu/service-requests', digitalMenu.publicServiceRequest);
+router.post('/digital-menu/rewards', digitalMenu.publicJoinRewards);
+
+// Cashier inbox for digital orders / waiter / bill
+router.get(
+  '/digital-menu/inbox',
+  authenticate,
+  requireRole('admin', 'cashier'),
+  digitalMenu.inbox
+);
+router.post(
+  '/digital-menu/inbox/seen',
+  authenticate,
+  requireRole('admin', 'cashier'),
+  digitalMenu.markInboxSeen
+);
+
+// Ingredient inventory (admin)
+router.get('/ingredients', authenticate, requireRole('admin'), ingredients.list);
+router.get('/ingredients/summary', authenticate, requireRole('admin'), ingredients.summary);
+router.get('/ingredients/movements', authenticate, requireRole('admin'), ingredients.movements);
+router.get('/ingredients/reports/:type', authenticate, requireRole('admin'), ingredients.reports);
+router.get('/ingredients/:id', authenticate, requireRole('admin'), ingredients.getOne);
+router.post('/ingredients', authenticate, requireRole('admin'), ingredients.create);
+router.put('/ingredients/:id', authenticate, requireRole('admin'), ingredients.update);
+router.delete('/ingredients/:id', authenticate, requireRole('admin'), ingredients.remove);
+router.post('/ingredients/:id/stock-in', authenticate, requireRole('admin'), ingredients.stockIn);
+router.post('/ingredients/:id/stock-out', authenticate, requireRole('admin'), ingredients.stockOut);
+
+// Suppliers (admin)
+router.get('/suppliers', authenticate, requireRole('admin'), suppliers.list);
+router.get('/suppliers/:id', authenticate, requireRole('admin'), suppliers.getOne);
+router.post('/suppliers', authenticate, requireRole('admin'), suppliers.create);
+router.put('/suppliers/:id', authenticate, requireRole('admin'), suppliers.update);
+router.post('/suppliers/:id/deactivate', authenticate, requireRole('admin'), suppliers.deactivate);
+router.delete('/suppliers/:id', authenticate, requireRole('admin'), suppliers.deactivate);
+
+// Purchases / POs (admin)
+router.get('/purchases', authenticate, requireRole('admin'), purchases.list);
+router.get('/purchases/next-po-number', authenticate, requireRole('admin'), purchases.getNextPoNumber);
+router.get('/purchases/:id', authenticate, requireRole('admin'), purchases.getOne);
+router.post('/purchases', authenticate, requireRole('admin'), purchases.create);
+router.put('/purchases/:id', authenticate, requireRole('admin'), purchases.update);
+router.post('/purchases/:id/send', authenticate, requireRole('admin'), purchases.send);
+router.post('/purchases/:id/receive', authenticate, requireRole('admin'), purchases.receive);
+router.post('/purchases/:id/cancel', authenticate, requireRole('admin'), purchases.cancel);
+
+// Recipes (admin)
+router.get('/recipes', authenticate, requireRole('admin'), recipes.list);
+router.get('/recipes/summary', authenticate, requireRole('admin'), recipes.summary);
+router.get(
+  '/recipes/available-menu-items',
+  authenticate,
+  requireRole('admin'),
+  recipes.availableMenuItems
+);
+router.get('/recipes/:id', authenticate, requireRole('admin'), recipes.getOne);
+router.post('/recipes', authenticate, requireRole('admin'), recipes.create);
+router.put('/recipes/:id', authenticate, requireRole('admin'), recipes.update);
+router.delete('/recipes/:id', authenticate, requireRole('admin'), recipes.remove);
+
+// Dining tables (admin)
+router.get('/tables', authenticate, requireRole('admin'), tables.list);
+router.get('/tables/:tableNumber', authenticate, requireRole('admin'), tables.getOne);
+
+// Rewards
+router.get('/rewards/summary', authenticate, requireRole('admin'), rewards.summary);
+router.get('/rewards/customers', authenticate, requireRole('admin'), rewards.customers);
+router.get('/rewards/transactions', authenticate, requireRole('admin'), rewards.transactions);
+router.get('/rewards/lookup', authenticate, requireRole('admin', 'cashier'), rewards.lookup);
+router.post('/rewards/adjust', authenticate, requireRole('admin'), rewards.adjust);
+
+// Build estimated recipes from menu (admin)
+router.post(
+  '/inventory/build-recipes',
+  authenticate,
+  requireRole('admin'),
+  inventoryBuild.buildRecipesFromMenu
+);
 
 module.exports = router;

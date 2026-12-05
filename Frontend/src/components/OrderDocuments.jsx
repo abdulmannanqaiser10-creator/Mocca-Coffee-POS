@@ -11,7 +11,13 @@ function cleanItemName(item) {
 }
 
 function itemSize(item) {
-  return item.size_name || (String(item.item_name || '').match(/\(([^)]+)\)/) || [])[1] || '';
+  // Only show a size on Bill/KOT when the stored item name includes a size label
+  // (multi-size selections). Single-size items keep size_name for pricing/audit
+  // but must not print a redundant "(Regular)" style label.
+  const raw = String(item.item_name || '');
+  const fromName = (raw.match(/\(([^)]+)\)\s*$/) || [])[1] || '';
+  if (fromName) return fromName;
+  return '';
 }
 
 function thermalStyles(paper = '80mm') {
@@ -190,7 +196,8 @@ function buildBillHtml(order, printer, restaurant, symbol) {
     ${rows}
     <div class="line"></div>
     <div class="row"><span>Subtotal</span><span class="bold">${money(order.subtotal)}</span></div>
-    ${Number(order.discount_amount) > 0 ? `<div class="row"><span>Discount</span><span class="bold">-${money(order.discount_amount)}</span></div>` : ''}
+    ${Number(order.discount_amount) > 0 || Number(order.reward_discount_amount) > 0 ? `<div class="row"><span>Discount</span><span class="bold">-${money(Math.max(0, Number(order.discount_amount || 0) - Number(order.reward_discount_amount || 0)))}</span></div>` : ''}
+    ${Number(order.reward_discount_amount) > 0 ? `<div class="row"><span>Rewards 5%</span><span class="bold">-${money(order.reward_discount_amount)}</span></div>` : ''}
     ${showTax ? `<div class="row"><span>${taxLabel}</span><span class="bold">${money(order.tax_amount)}</span></div>` : ''}
     <div class="row total-row"><span>TOTAL</span><span>${money(order.total)}</span></div>
     <div class="row"><span>Paid (${order.payment_method || 'cash'})</span><span class="bold">${money(order.amount_paid)}</span></div>
@@ -210,7 +217,7 @@ function buildBillHtml(order, printer, restaurant, symbol) {
  * Hidden-iframe print: no pop-up, no blank "Preparing…" tab, and a hard
  * timeout so Confirm Bill & KOT can never hang forever on the print dialog.
  */
-function printViaIframe(title, html, paper, timeoutMs = 12000) {
+function printViaIframe(title, html, paper, timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
     const iframe = document.createElement('iframe');
     iframe.setAttribute('title', title);
@@ -273,7 +280,7 @@ async function printSingle(title, html, paper) {
 /** Print KOT first, then Bill — iframe-based, timeout-guarded, no pop-up hang. */
 async function printKotThenBill({ kotHtml, billHtml, kotPaper, billPaper, orderNumber }) {
   await printViaIframe(`KOT ${orderNumber}`, kotHtml, kotPaper);
-  await delay(300);
+  await delay(120);
   await printViaIframe(`Bill ${orderNumber}`, billHtml, billPaper);
   return { kot: true, bill: true };
 }

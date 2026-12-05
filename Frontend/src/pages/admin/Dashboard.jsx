@@ -9,6 +9,9 @@ import {
   TrendingUp,
   CalendarDays,
   Wallet,
+  Package,
+  ChefHat,
+  Ban,
 } from 'lucide-react';
 import {
   Area,
@@ -58,15 +61,25 @@ function ChartTooltip({ active, payload, label }) {
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
+  const [invSummary, setInvSummary] = useState(null);
+  const [recipeSummary, setRecipeSummary] = useState(null);
   const [period, setPeriod] = useState('week');
   const [loading, setLoading] = useState(true);
   const toast = useToast();
 
+  function loadExtras() {
+    return Promise.all([
+      api.get('/ingredients/summary').then((res) => setInvSummary(res.data.data)).catch(() => {}),
+      api.get('/recipes/summary').then((res) => setRecipeSummary(res.data.data)).catch(() => {}),
+    ]);
+  }
+
   function loadDashboard(showSpinner = true) {
     if (showSpinner) setLoading(true);
-    return api
-      .get('/reports/dashboard', { params: { period } })
-      .then((res) => setData(res.data.data))
+    return Promise.all([
+      api.get('/reports/dashboard', { params: { period } }).then((res) => setData(res.data.data)),
+      loadExtras(),
+    ])
       .catch((err) => toast.error(err.message))
       .finally(() => setLoading(false));
   }
@@ -74,10 +87,16 @@ export default function Dashboard() {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    api
-      .get('/reports/dashboard', { params: { period } })
-      .then((res) => {
-        if (!cancelled) setData(res.data.data);
+    Promise.all([
+      api.get('/reports/dashboard', { params: { period } }),
+      api.get('/ingredients/summary').catch(() => null),
+      api.get('/recipes/summary').catch(() => null),
+    ])
+      .then(([dashRes, invRes, recipeRes]) => {
+        if (cancelled) return;
+        setData(dashRes.data.data);
+        if (invRes) setInvSummary(invRes.data.data);
+        if (recipeRes) setRecipeSummary(recipeRes.data.data);
       })
       .catch((err) => {
         if (!cancelled) toast.error(err.message);
@@ -95,6 +114,7 @@ export default function Dashboard() {
             if (!cancelled) setData(res.data.data);
           })
           .catch(() => {});
+        loadExtras();
       }
     }, 15000);
 
@@ -114,6 +134,21 @@ export default function Dashboard() {
 
   const cards = useMemo(() => {
     if (!data) return [];
+    const extra = [];
+    if (invSummary) {
+      extra.push(
+        { label: 'Inventory Value', value: formatPKR(invSummary.valuation || 0), icon: Package },
+        { label: 'Ingredient Low', value: invSummary.low ?? 0, icon: TriangleAlert },
+        { label: 'Ingredient Out', value: invSummary.out ?? 0, icon: Ban }
+      );
+    }
+    if (recipeSummary) {
+      extra.push({
+        label: 'Recipes',
+        value: `${recipeSummary.active_recipes ?? 0}/${recipeSummary.total_recipes ?? 0}`,
+        icon: ChefHat,
+      });
+    }
     return [
       { label: `${periodLabel} Revenue`, value: formatPKR(data.periodRevenue || 0), icon: Banknote },
       { label: `${periodLabel} Orders`, value: data.periodOrders || 0, icon: ShoppingBag },
@@ -124,8 +159,9 @@ export default function Dashboard() {
       { label: 'Customers', value: data.customers || 0, icon: Users },
       { label: 'Low Stock Alerts', value: data.lowStockCount || 0, icon: TriangleAlert },
       { label: 'Year Revenue', value: formatPKR(data.yearRevenue || 0), icon: Coffee },
+      ...extra,
     ];
-  }, [data, periodLabel]);
+  }, [data, periodLabel, invSummary, recipeSummary]);
 
   if (loading && !data) return <Loading variant="skeleton" />;
   if (!data) return null;

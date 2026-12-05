@@ -4,6 +4,7 @@ import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import Modal from '../../components/Modal';
 import Loading from '../../components/Loading';
+import MenuImage from '../../components/MenuImage';
 import { formatPKR, CURRENCY_SYMBOL } from '../../utils/currency';
 
 const empty = {
@@ -303,13 +304,7 @@ export default function Menu() {
                 <tr key={row.id}>
                   <td>
                     <div className="table-user">
-                      <img
-                        src={
-                          row.image_url ||
-                          'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=80&h=80&fit=crop'
-                        }
-                        alt=""
-                      />
+                      <MenuImage src={row.image_url} alt={row.name} />
                       <div>
                         <strong>{row.name}</strong>
                         <small>{row.description}</small>

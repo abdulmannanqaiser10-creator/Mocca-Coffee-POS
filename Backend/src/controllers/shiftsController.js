@@ -2,7 +2,6 @@ const pool = require('../db/pool');
 const asyncHandler = require('../utils/asyncHandler');
 const { AppError } = require('../utils/errors');
 const { roundMoney: money } = require('../utils/money');
-const { notifyOwnerShiftClose } = require('../services/ownerNotify');
 const { aggregateDaySales, aggregateDayExpenses } = require('../services/daySales');
 
 async function getOpenShift(cashierId, client = pool) {
@@ -261,15 +260,9 @@ const closeShift = asyncHandler(async (req, res) => {
       difference_label: differenceLabel(cashDifference),
     };
 
-    const ownerEmail = await notifyOwnerShiftClose(report).catch((err) => ({
-      success: false,
-      error: err.message,
-    }));
-
     res.json({
       success: true,
       data: report,
-      owner_email: ownerEmail,
       message: 'Shift closed',
     });
   } catch (err) {

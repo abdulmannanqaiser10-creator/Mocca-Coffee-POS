@@ -10,12 +10,26 @@ import Menu from './pages/admin/Menu';
 import Categories from './pages/admin/Categories';
 import Customers from './pages/admin/Customers';
 import Inventory from './pages/admin/Inventory';
+import Recipes from './pages/admin/Recipes';
+import Rewards from './pages/admin/Rewards';
+import Tables from './pages/admin/Tables';
 import Staff from './pages/admin/Staff';
 import Branches from './pages/admin/Branches';
 import Reports from './pages/admin/Reports';
 import Settings from './pages/admin/Settings';
 import Printers from './pages/admin/Printers';
 import Expenses from './pages/admin/Expenses';
+import OrderManagement from './pages/admin/OrderManagement';
+import DigitalMenuLayout from './pages/public/digital/DigitalMenuLayout';
+import {
+  DigitalCartPage,
+  DigitalCheckoutPage,
+  DigitalHomePage,
+  DigitalMenuPage,
+  DigitalOrderConfirmedPage,
+  DigitalProductPage,
+  DigitalRewardsPage,
+} from './pages/public/digital/pages';
 
 function Protected({ role, roles, children }) {
   const { user, loading } = useAuth();
@@ -41,6 +55,36 @@ export default function App() {
           user ? <Navigate to={user.role === 'admin' ? '/admin' : '/pos'} replace /> : <Login />
         }
       />
+      <Route
+        path="/"
+        element={
+          user ? (
+            <Navigate to={user.role === 'admin' ? '/admin' : '/pos'} replace />
+          ) : (
+            <Navigate to="/login" replace />
+          )
+        }
+      />
+
+      {/* Customer Digital Menu — QR path /Digitalmenu/t/:tableNumber */}
+      <Route path="/Digitalmenu/t/:tableNumber" element={<DigitalMenuLayout />}>
+        <Route index element={<DigitalHomePage />} />
+        <Route path="menu" element={<DigitalMenuPage />} />
+        <Route path="product/:id" element={<DigitalProductPage />} />
+        <Route path="cart" element={<DigitalCartPage />} />
+        <Route path="checkout" element={<DigitalCheckoutPage />} />
+        <Route path="order-confirmed" element={<DigitalOrderConfirmedPage />} />
+        <Route path="rewards" element={<DigitalRewardsPage />} />
+      </Route>
+      <Route path="/digitalmenu/t/:tableNumber" element={<DigitalMenuLayout />}>
+        <Route index element={<DigitalHomePage />} />
+        <Route path="menu" element={<DigitalMenuPage />} />
+        <Route path="product/:id" element={<DigitalProductPage />} />
+        <Route path="cart" element={<DigitalCartPage />} />
+        <Route path="checkout" element={<DigitalCheckoutPage />} />
+        <Route path="order-confirmed" element={<DigitalOrderConfirmedPage />} />
+        <Route path="rewards" element={<DigitalRewardsPage />} />
+      </Route>
 
       <Route
         path="/pos"
@@ -71,7 +115,11 @@ export default function App() {
         <Route path="menu" element={<Menu />} />
         <Route path="categories" element={<Categories />} />
         <Route path="customers" element={<Customers />} />
+        <Route path="orders" element={<OrderManagement />} />
+        <Route path="rewards" element={<Rewards />} />
+        <Route path="tables" element={<Tables />} />
         <Route path="inventory" element={<Inventory />} />
+        <Route path="recipes" element={<Recipes />} />
         <Route path="expenses" element={<Expenses />} />
         <Route path="staff" element={<Staff />} />
         <Route path="branches" element={<Branches />} />

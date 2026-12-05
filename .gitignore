@@ -22,3 +22,5 @@ temp-db-check/
 credentials.json
 secrets.json
 /Closing_Shift_Report_*.pdf
+.vercel
+.env*

@@ -67,6 +67,7 @@ async function aggregateDaySales({ cashierId = null, dayRef = null } = {}, clien
      FROM orders
      WHERE (created_at AT TIME ZONE 'Asia/Karachi')::date
            = (COALESCE($${dayIdx}::timestamptz, NOW()) AT TIME ZONE 'Asia/Karachi')::date
+       AND deleted_at IS NULL
        ${cashierClause}`,
     params
   );
@@ -85,6 +86,7 @@ async function aggregateDaySales({ cashierId = null, dayRef = null } = {}, clien
        COALESCE(SUM(total), 0)::float AS sales
      FROM orders
      WHERE status = 'completed'
+       AND deleted_at IS NULL
        AND (created_at AT TIME ZONE 'Asia/Karachi')::date
            = (COALESCE($1::timestamptz, NOW()) AT TIME ZONE 'Asia/Karachi')::date
        ${breakdownCashier}

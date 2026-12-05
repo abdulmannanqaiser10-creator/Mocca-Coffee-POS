@@ -186,7 +186,7 @@ const testPayload = asyncHandler(async (req, res) => {
   });
 });
 
-const CONFIG_KEYS = ['bill_printer_id', 'kot_printer_id', 'print_mode', 'owner_email'];
+const CONFIG_KEYS = ['bill_printer_id', 'kot_printer_id', 'print_mode'];
 
 function mapConfig(printersRows, settings) {
   const billId = settings.bill_printer_id || '';
@@ -197,7 +197,6 @@ function mapConfig(printersRows, settings) {
     billPrinterId: billId || fallback?.id || '',
     kotPrinterId: kotId || fallback?.id || '',
     printMode: settings.print_mode === 'combined' ? 'combined' : 'separate',
-    ownerEmail: settings.owner_email || 'lexcoresolutions@gmail.com',
     billPrinter:
       printersRows.find((p) => p.id === billId) ||
       printersRows.find((p) => p.printer_role === 'bill') ||

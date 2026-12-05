@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
-import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import api from '../../api/client';
@@ -55,6 +54,7 @@ export default function Reports() {
   const [data, setData] = useState(null);
   const [settings, setSettings] = useState({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [exporting, setExporting] = useState(false);
   const [dayModalOpen, setDayModalOpen] = useState(false);
   const [selectedDay, setSelectedDay] = useState(null);
@@ -65,6 +65,7 @@ export default function Reports() {
 
   async function load(nextFrom = from, nextTo = to) {
     setLoading(true);
+    setLoadError('');
     try {
       const [salesRes, settingsRes] = await Promise.all([
         api.get('/reports/sales', {
@@ -78,6 +79,8 @@ export default function Reports() {
       setData(salesRes.data.data);
       setSettings(settingsRes.data.data || {});
     } catch (err) {
+      setData(null);
+      setLoadError(err.message || 'Failed to load reports');
       toast.error(err.message);
     } finally {
       setLoading(false);
@@ -241,15 +244,22 @@ export default function Reports() {
     return data?.orders || data?.recentOrders || [];
   }
 
-  function exportExcel() {
+  async function exportExcel() {
     if (!data) return;
     setExporting(true);
     try {
-      const wb = XLSX.utils.book_new();
+      const { default: ExcelJS } = await import('exceljs');
+      const workbook = new ExcelJS.Workbook();
       const biz = businessName();
       const generated = new Date().toLocaleString('en-PK');
 
-      const summarySheet = XLSX.utils.aoa_to_sheet([
+      const addSheet = (name, rows, widths) => {
+        const sheet = workbook.addWorksheet(name);
+        sheet.columns = widths.map((width) => ({ width }));
+        sheet.addRows(rows);
+      };
+
+      addSheet('Summary', [
         ['Business', biz],
         ['Report', 'Complete Sales Report'],
         ['From', from],
@@ -272,11 +282,9 @@ export default function Reports() {
         ['Other Orders', num(data.orderStats?.other_orders)],
         ['Avg Items / Order', Number(data.orderStats?.avg_items_per_order || 0).toFixed(2)],
         ['Expense Records', num(data.summary.expense_count)],
-      ]);
-      summarySheet['!cols'] = [{ wch: 32 }, { wch: 22 }];
-      XLSX.utils.book_append_sheet(wb, summarySheet, 'Summary');
+      ], [32, 22]);
 
-      const paymentSheet = XLSX.utils.aoa_to_sheet([
+      addSheet('Payment Methods', [
         ['Payment Method', 'Orders', 'Revenue (PKR)', 'Tax (PKR)'],
         ...(data.byPayment || []).map((r) => [
           capitalize(r.payment_method),
@@ -291,11 +299,9 @@ export default function Reports() {
           (data.byPayment || []).reduce((s, r) => s + num(r.revenue), 0),
           (data.byPayment || []).reduce((s, r) => s + num(r.tax), 0),
         ],
-      ]);
-      paymentSheet['!cols'] = [{ wch: 18 }, { wch: 10 }, { wch: 16 }, { wch: 14 }];
-      XLSX.utils.book_append_sheet(wb, paymentSheet, 'Payment Methods');
+      ], [18, 10, 16, 14]);
 
-      const dailySheet = XLSX.utils.aoa_to_sheet([
+      addSheet('Daily Breakdown', [
         ['Day', 'Orders', 'Revenue (PKR)', 'Tax (PKR)', 'Avg Ticket (PKR)'],
         ...(data.byDay || []).map((r) => [
           r.day,
@@ -312,11 +318,9 @@ export default function Reports() {
           num(data.summary.tax),
           num(data.summary.avg_ticket),
         ],
-      ]);
-      dailySheet['!cols'] = [{ wch: 14 }, { wch: 10 }, { wch: 16 }, { wch: 14 }, { wch: 16 }];
-      XLSX.utils.book_append_sheet(wb, dailySheet, 'Daily Breakdown');
+      ], [14, 10, 16, 14, 16]);
 
-      const itemsSheet = XLSX.utils.aoa_to_sheet([
+      addSheet('Top Selling Items', [
         ['Item', 'Quantity Sold', 'Orders', 'Revenue (PKR)'],
         ...(data.byItem || []).map((r) => [
           r.item_name,
@@ -331,11 +335,9 @@ export default function Reports() {
           '',
           (data.byItem || []).reduce((s, r) => s + num(r.revenue), 0),
         ],
-      ]);
-      itemsSheet['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 10 }, { wch: 16 }];
-      XLSX.utils.book_append_sheet(wb, itemsSheet, 'Top Selling Items');
+      ], [28, 14, 10, 16]);
 
-      const cashierSheet = XLSX.utils.aoa_to_sheet([
+      addSheet('Cashier Performance', [
         ['Cashier', 'Orders', 'Revenue (PKR)', 'Avg Ticket (PKR)', 'Tax (PKR)'],
         ...(data.byCashier || []).map((r) => [
           r.cashier_name,
@@ -352,18 +354,14 @@ export default function Reports() {
           '',
           (data.byCashier || []).reduce((s, r) => s + num(r.tax), 0),
         ],
-      ]);
-      cashierSheet['!cols'] = [{ wch: 22 }, { wch: 10 }, { wch: 16 }, { wch: 16 }, { wch: 14 }];
-      XLSX.utils.book_append_sheet(wb, cashierSheet, 'Cashier Performance');
+      ], [22, 10, 16, 16, 14]);
 
-      const hourSheet = XLSX.utils.aoa_to_sheet([
+      addSheet('Hourly Stats', [
         ['Hour', 'Orders', 'Revenue (PKR)'],
         ...(data.byHour || []).map((r) => [r.hour, num(r.orders), num(r.revenue)]),
-      ]);
-      hourSheet['!cols'] = [{ wch: 10 }, { wch: 10 }, { wch: 16 }];
-      XLSX.utils.book_append_sheet(wb, hourSheet, 'Hourly Stats');
+      ], [10, 10, 16]);
 
-      const recentSheet = XLSX.utils.aoa_to_sheet([
+      addSheet('Recent Orders', [
         ['Order', 'Customer', 'Cashier', 'Payment', 'Total', 'Time'],
         ...orderRows().map((r) => [
           r.order_number,
@@ -373,18 +371,9 @@ export default function Reports() {
           num(r.total),
           formatTime(r.created_at),
         ]),
-      ]);
-      recentSheet['!cols'] = [
-        { wch: 16 },
-        { wch: 20 },
-        { wch: 18 },
-        { wch: 12 },
-        { wch: 12 },
-        { wch: 22 },
-      ];
-      XLSX.utils.book_append_sheet(wb, recentSheet, 'Recent Orders');
+      ], [16, 20, 18, 12, 12, 22]);
 
-      const statsSheet = XLSX.utils.aoa_to_sheet([
+      addSheet('Order Statistics', [
         ['Order Statistic', 'Value'],
         ['Total Orders', num(data.orderStats?.total_orders)],
         ['Completed Orders', num(data.orderStats?.completed_orders)],
@@ -395,11 +384,21 @@ export default function Reports() {
         ['Expense Total (PKR)', num(data.summary.expenses)],
         ['Expense Count', num(data.summary.expense_count)],
         ['Net Revenue (PKR)', num(data.summary.net_revenue)],
-      ]);
-      statsSheet['!cols'] = [{ wch: 28 }, { wch: 18 }];
-      XLSX.utils.book_append_sheet(wb, statsSheet, 'Order Statistics');
+      ], [28, 18]);
 
-      XLSX.writeFile(wb, `mocca-complete-report-${from}_to_${to}.xlsx`);
+      const buffer = await workbook.xlsx.writeBuffer();
+      const url = URL.createObjectURL(
+        new Blob([buffer], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        })
+      );
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `mocca-complete-report-${from}_to_${to}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast.success('Excel report downloaded with all data');
     } catch (err) {
       toast.error(err.message || 'Excel export failed');
@@ -618,8 +617,16 @@ export default function Reports() {
         </div>
       </div>
 
-      {loading || !data ? (
+      {loading ? (
         <Loading />
+      ) : loadError || !data ? (
+        <section className="panel">
+          <h3>Unable to load reports</h3>
+          <p style={{ marginTop: 8 }}>{loadError || 'No report data returned.'}</p>
+          <button type="button" className="btn btn-primary" style={{ marginTop: 12 }} onClick={() => load()}>
+            Retry
+          </button>
+        </section>
       ) : (
         <>
           <div className="stat-grid">

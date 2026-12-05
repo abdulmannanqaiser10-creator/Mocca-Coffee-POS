@@ -75,6 +75,7 @@ const dashboard = asyncHandler(async (req, res) => {
                COUNT(*)::int AS orders
          FROM orders
          WHERE created_at >= $1 AND created_at <= NOW() AND status = 'completed'
+           AND deleted_at IS NULL
          GROUP BY 1 ORDER BY 1 ASC`
       : bucket === 'month'
         ? `SELECT TO_CHAR(created_at, 'YYYY-MM') AS label,
@@ -82,22 +83,24 @@ const dashboard = asyncHandler(async (req, res) => {
                  COUNT(*)::int AS orders
            FROM orders
            WHERE created_at >= $1 AND created_at <= NOW() AND status = 'completed'
+             AND deleted_at IS NULL
            GROUP BY 1 ORDER BY 1 ASC`
         : `SELECT TO_CHAR(created_at, 'YYYY-MM-DD') AS label,
                  SUM(total)::float AS revenue,
                  COUNT(*)::int AS orders
            FROM orders
            WHERE created_at >= $1 AND created_at <= NOW() AND status = 'completed'
+             AND deleted_at IS NULL
            GROUP BY 1 ORDER BY 1 ASC`;
 
   const todayClause = resetIso
-    ? `created_at::date = CURRENT_DATE AND created_at >= $1::timestamptz AND status = 'completed'`
-    : `created_at::date = CURRENT_DATE AND status = 'completed'`;
+    ? `created_at::date = CURRENT_DATE AND created_at >= $1::timestamptz AND status = 'completed' AND deleted_at IS NULL`
+    : `created_at::date = CURRENT_DATE AND status = 'completed' AND deleted_at IS NULL`;
   const todayParams = resetIso ? [resetIso] : [];
 
   const recentClause = resetIso
-    ? `WHERE o.created_at >= $1::timestamptz`
-    : '';
+    ? `WHERE o.created_at >= $1::timestamptz AND o.deleted_at IS NULL`
+    : `WHERE o.deleted_at IS NULL`;
   const recentParams = resetIso ? [resetIso] : [];
 
   const customerClause = resetIso
@@ -135,7 +138,8 @@ const dashboard = asyncHandler(async (req, res) => {
               COUNT(*)::int AS orders,
               COALESCE(AVG(total),0)::float AS avg_ticket
        FROM orders
-       WHERE created_at >= $1 AND created_at <= NOW() AND status = 'completed'`,
+       WHERE created_at >= $1 AND created_at <= NOW() AND status = 'completed'
+         AND deleted_at IS NULL`,
       periodParams
     ),
     pool.query(
@@ -147,6 +151,7 @@ const dashboard = asyncHandler(async (req, res) => {
     pool.query(
       `SELECT COUNT(*)::int AS c FROM orders
        WHERE created_at::date = CURRENT_DATE
+         AND deleted_at IS NULL
        ${resetIso ? 'AND created_at >= $1::timestamptz' : ''}`,
       todayParams
     ),
@@ -161,6 +166,7 @@ const dashboard = asyncHandler(async (req, res) => {
        FROM order_items oi
        JOIN orders o ON o.id = oi.order_id
        WHERE o.created_at >= $1 AND o.created_at <= NOW() AND o.status = 'completed'
+         AND o.deleted_at IS NULL
        GROUP BY oi.item_name
        ORDER BY qty DESC
        LIMIT 8`,
@@ -183,6 +189,7 @@ const dashboard = asyncHandler(async (req, res) => {
       `SELECT payment_method, COUNT(*)::int AS orders, COALESCE(SUM(total),0)::float AS revenue
        FROM orders
        WHERE created_at >= $1 AND created_at <= NOW() AND status = 'completed'
+         AND deleted_at IS NULL
        GROUP BY payment_method
        ORDER BY revenue DESC`,
       periodParams
@@ -192,19 +199,19 @@ const dashboard = asyncHandler(async (req, res) => {
     pool.query(
       `SELECT COALESCE(SUM(total),0)::float AS revenue, COUNT(*)::int AS orders
        FROM orders
-       WHERE created_at >= $1 AND status = 'completed'`,
+       WHERE created_at >= $1 AND status = 'completed' AND deleted_at IS NULL`,
       [weekFrom.toISOString()]
     ),
     pool.query(
       `SELECT COALESCE(SUM(total),0)::float AS revenue, COUNT(*)::int AS orders
        FROM orders
-       WHERE created_at >= $1 AND status = 'completed'`,
+       WHERE created_at >= $1 AND status = 'completed' AND deleted_at IS NULL`,
       [monthFrom.toISOString()]
     ),
     pool.query(
       `SELECT COALESCE(SUM(total),0)::float AS revenue, COUNT(*)::int AS orders
        FROM orders
-       WHERE created_at >= $1 AND status = 'completed'`,
+       WHERE created_at >= $1 AND status = 'completed' AND deleted_at IS NULL`,
       [yearFrom.toISOString()]
     ),
     pool.query(
@@ -278,7 +285,8 @@ const sales = asyncHandler(async (req, res) => {
          COALESCE(MIN(total),0)::float AS min_ticket,
          COALESCE(MAX(total),0)::float AS max_ticket
        FROM orders
-       WHERE created_at >= $1 AND created_at <= $2 AND status = 'completed'`,
+       WHERE created_at >= $1 AND created_at <= $2 AND status = 'completed'
+         AND deleted_at IS NULL`,
       [from, to]
     ),
     pool.query(
@@ -286,6 +294,7 @@ const sales = asyncHandler(async (req, res) => {
               COALESCE(SUM(tax_amount),0)::float AS tax
        FROM orders
        WHERE created_at >= $1 AND created_at <= $2 AND status = 'completed'
+         AND deleted_at IS NULL
        GROUP BY payment_method
        ORDER BY revenue DESC`,
       [from, to]
@@ -298,6 +307,7 @@ const sales = asyncHandler(async (req, res) => {
               COALESCE(AVG(total),0)::float AS avg_ticket
        FROM orders
        WHERE created_at >= $1 AND created_at <= $2 AND status = 'completed'
+         AND deleted_at IS NULL
        GROUP BY 1
        ORDER BY 1 ASC`,
       [from, to]
@@ -310,6 +320,7 @@ const sales = asyncHandler(async (req, res) => {
        FROM order_items oi
        JOIN orders o ON o.id = oi.order_id
        WHERE o.created_at >= $1 AND o.created_at <= $2 AND o.status = 'completed'
+         AND o.deleted_at IS NULL
        GROUP BY oi.item_name
        ORDER BY quantity DESC, revenue DESC`,
       [from, to]
@@ -323,6 +334,7 @@ const sales = asyncHandler(async (req, res) => {
        FROM orders o
        LEFT JOIN staff s ON s.id = o.cashier_id
        WHERE o.created_at >= $1 AND o.created_at <= $2 AND o.status = 'completed'
+         AND o.deleted_at IS NULL
        GROUP BY COALESCE(s.name, 'Unassigned')
        ORDER BY revenue DESC`,
       [from, to]
@@ -341,12 +353,14 @@ const sales = asyncHandler(async (req, res) => {
               FROM order_items oi
               JOIN orders o2 ON o2.id = oi.order_id
               WHERE o2.created_at >= $1 AND o2.created_at <= $2 AND o2.status = 'completed'
+                AND o2.deleted_at IS NULL
               GROUP BY oi.order_id
             ) t),
            0
          )::float AS avg_items_per_order
        FROM orders
-       WHERE created_at >= $1 AND created_at <= $2`,
+       WHERE created_at >= $1 AND created_at <= $2
+         AND deleted_at IS NULL`,
       [from, to]
     ),
     pool.query(
@@ -364,6 +378,7 @@ const sales = asyncHandler(async (req, res) => {
        LEFT JOIN staff s ON s.id = o.cashier_id
        LEFT JOIN customers c ON c.id = o.customer_id
        WHERE o.created_at >= $1 AND o.created_at <= $2
+         AND o.deleted_at IS NULL
        ORDER BY o.created_at DESC`,
       [from, to]
     ),
@@ -380,6 +395,7 @@ const sales = asyncHandler(async (req, res) => {
               COALESCE(SUM(total),0)::float AS revenue
        FROM orders
        WHERE created_at >= $1 AND created_at <= $2 AND status = 'completed'
+         AND deleted_at IS NULL
        GROUP BY 1
        ORDER BY 1 ASC`,
       [from, to]
@@ -482,7 +498,8 @@ const dailySummary = asyncHandler(async (req, res) => {
        COALESCE(AVG(total), 0)::float AS avg_ticket
      FROM orders
      WHERE TO_CHAR(created_at, 'YYYY-MM-DD') = $1
-       AND status = 'completed'`,
+       AND status = 'completed'
+       AND deleted_at IS NULL`,
     [date]
   );
 

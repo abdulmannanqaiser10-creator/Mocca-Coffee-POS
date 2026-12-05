@@ -8,7 +8,6 @@ import OrderDocuments from '../../components/OrderDocuments';
 import Modal from '../../components/Modal';
 import Loading from '../../components/Loading';
 import { formatPKR, CURRENCY_SYMBOL, roundMoney } from '../../utils/currency';
-import { deliverOwnerEmailFallback } from '../../utils/ownerEmail';
 
 const DEFAULT_OPEN_TIME = '00:00:00';
 
@@ -447,17 +446,6 @@ export default function OrderHistory() {
       setClosingPreview(null);
       setOpenClosing(false);
       toast.success('Shift closed');
-
-      const ownerEmail = await deliverOwnerEmailFallback(data.owner_email);
-      if (ownerEmail?.success && !ownerEmail?.duplicate) {
-        toast.success(ownerEmail.message || 'Closing report emailed to owner');
-      } else if (ownerEmail?.duplicate) {
-        toast.info(ownerEmail.message || 'Closing email already sent');
-      } else if (ownerEmail?.needsActivation) {
-        toast.error(ownerEmail.error || ownerEmail.message || 'Activate FormSubmit from Gmail first');
-      } else if (ownerEmail?.error) {
-        toast.error(`Owner email failed: ${ownerEmail.error}`);
-      }
 
       // Auto-print professional thermal closing summary.
       try {

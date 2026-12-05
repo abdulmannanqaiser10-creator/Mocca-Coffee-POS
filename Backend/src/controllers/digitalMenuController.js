@@ -286,6 +286,21 @@ const publicGetByTable = asyncHandler(async (req, res) => {
     catalog.menu_items[0] ||
     null;
 
+  let rewardOffers = [];
+  try {
+    const { ensureOffersTable } = require('./rewardOffersController');
+    await ensureOffersTable();
+    const offers = await pool.query(
+      `SELECT id, name, points_required, discount_percent, description
+       FROM reward_offers
+       WHERE is_active = TRUE
+       ORDER BY sort_order ASC, points_required ASC`
+    );
+    rewardOffers = offers.rows;
+  } catch {
+    rewardOffers = [];
+  }
+
   res.json({
     success: true,
     data: {
@@ -295,6 +310,7 @@ const publicGetByTable = asyncHandler(async (req, res) => {
       featured,
       categories: catalog.categories,
       menu_items: catalog.menu_items,
+      reward_offers: rewardOffers,
       add_ons: [
         { id: 'extra-ice', name: 'Extra Ice', price: 50 },
         { id: 'lemon', name: 'Lemon', price: 50 },

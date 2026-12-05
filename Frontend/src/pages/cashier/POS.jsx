@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
   Minus,
@@ -30,8 +30,8 @@ import DigitalOrderPopups from '../../components/DigitalOrderPopups';
 import { formatPKR, moneyParts, roundMoney, CURRENCY_SYMBOL } from '../../utils/currency';
 
 const PAYMENT_METHODS = ['cash', 'card', 'other'];
-const REDEEM_POINTS = 10;
-const REDEEM_PERCENT = 5;
+const FALLBACK_REDEEM_POINTS = 10;
+const FALLBACK_REDEEM_PERCENT = 5;
 
 function lineKey(menuItemId, sizeId) {
   return `${menuItemId}::${sizeId || 'base'}`;
@@ -45,6 +45,7 @@ export default function POS() {
   const { user, logout } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const docsRef = useRef(null);
   const checkoutLock = useRef(false);
   const phoneLookupTimer = useRef(null);
@@ -70,6 +71,8 @@ export default function POS() {
   const [rewardBalance, setRewardBalance] = useState(null);
   const [rewardLoading, setRewardLoading] = useState(false);
   const [redeemRewards, setRedeemRewards] = useState(false);
+  const [rewardOffers, setRewardOffers] = useState([]);
+  const [selectedOfferId, setSelectedOfferId] = useState('');
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -134,7 +137,15 @@ export default function POS() {
 
   function hydrateFromDigitalOrder(order) {
     if (!requireShift()) return;
-    const lines = Array.isArray(order.items_json) ? order.items_json : [];
+    let rawItems = order.items_json;
+    if (typeof rawItems === 'string') {
+      try {
+        rawItems = JSON.parse(rawItems);
+      } catch {
+        rawItems = [];
+      }
+    }
+    const lines = Array.isArray(rawItems) ? rawItems : [];
     if (!lines.length) {
       toast.error('Digital order has no items');
       return;
@@ -241,11 +252,54 @@ export default function POS() {
     [cartSubtotal, discountAmount, discountPercent, taxRate]
   );
 
+  const selectedOffer = useMemo(
+    () => rewardOffers.find((o) => o.id === selectedOfferId) || null,
+    [rewardOffers, selectedOfferId]
+  );
+  const redeemPointsNeeded = Number(
+    selectedOffer?.points_required || FALLBACK_REDEEM_POINTS
+  );
+  const redeemPercent = Number(
+    selectedOffer?.discount_percent || FALLBACK_REDEEM_PERCENT
+  );
+
   const rewardDiscount = useMemo(() => {
     if (!redeemRewards) return 0;
     const afterManual = roundMoney(baseTotals.subtotal - baseTotals.discount);
-    return roundMoney((afterManual * REDEEM_PERCENT) / 100);
-  }, [redeemRewards, baseTotals]);
+    return roundMoney((afterManual * redeemPercent) / 100);
+  }, [redeemRewards, baseTotals, redeemPercent]);
+
+  useEffect(() => {
+    api
+      .get('/rewards/offers', { params: { active: 'true' } })
+      .then((res) => {
+        const rows = res.data.data || [];
+        setRewardOffers(rows);
+        if (rows[0] && !selectedOfferId) setSelectedOfferId(rows[0].id);
+      })
+      .catch(() => setRewardOffers([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const digitalOrderId = searchParams.get('digitalOrderId');
+    if (!digitalOrderId || !items.length || !shiftOpen) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await api.get(`/digital-menu/orders/${digitalOrderId}`);
+        if (cancelled || !data.data) return;
+        hydrateFromDigitalOrder(data.data);
+        setSearchParams({}, { replace: true });
+      } catch (err) {
+        toast.error(err.message || 'Could not open digital order');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, items.length, shiftOpen]);
 
   const totals = useMemo(() => {
     const afterReward = roundMoney(Math.max(0, baseTotals.subtotal - baseTotals.discount - rewardDiscount));
@@ -371,8 +425,8 @@ export default function POS() {
       toast.error('Amount paid must cover the total');
       return;
     }
-    if (redeemRewards && (rewardBalance == null || rewardBalance < REDEEM_POINTS)) {
-      toast.error(`Need ${REDEEM_POINTS} points to redeem`);
+    if (redeemRewards && (rewardBalance == null || rewardBalance < redeemPointsNeeded)) {
+      toast.error(`Need ${redeemPointsNeeded} points to redeem`);
       return;
     }
 
@@ -397,6 +451,7 @@ export default function POS() {
         amount_paid: paid,
         tax_rate: taxRate,
         redeem_rewards: Boolean(redeemRewards),
+        reward_offer_id: redeemRewards ? selectedOfferId || undefined : undefined,
         client_request_id: clientRequestId,
         digital_order_id: activeDigitalOrderId || undefined,
         order_type:
@@ -530,7 +585,7 @@ export default function POS() {
   if (loading) return <Loading label="Loading POS..." variant="pos" />;
 
   const showCart = cartOpen && cart.length > 0;
-  const canRedeem = Number(rewardBalance || 0) >= REDEEM_POINTS;
+  const canRedeem = Number(rewardBalance || 0) >= redeemPointsNeeded;
 
   return (
     <div className={`pos-shell ${showCart ? 'cart-visible' : 'cart-hidden'}`}>
@@ -864,6 +919,24 @@ export default function POS() {
               </p>
             </div>
           </div>
+          {rewardOffers.length > 0 && (
+            <label>
+              Reward offer
+              <select
+                value={selectedOfferId}
+                onChange={(e) => {
+                  setSelectedOfferId(e.target.value);
+                  setRedeemRewards(false);
+                }}
+              >
+                {rewardOffers.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name} · {o.points_required} pts · {Number(o.discount_percent)}%
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {canRedeem && (
             <label className="checkbox-row">
               <input
@@ -874,7 +947,7 @@ export default function POS() {
                   setRedeemRewards(on);
                   const nextReward = on
                     ? roundMoney(
-                        ((baseTotals.subtotal - baseTotals.discount) * REDEEM_PERCENT) / 100
+                        ((baseTotals.subtotal - baseTotals.discount) * redeemPercent) / 100
                       )
                     : 0;
                   const after = roundMoney(
@@ -884,9 +957,9 @@ export default function POS() {
                   setAmountPaid(String(roundMoney(after + tax)));
                 }}
               />
-              Redeem {REDEEM_POINTS} points for {REDEEM_PERCENT}% discount (
+              Redeem {redeemPointsNeeded} points for {redeemPercent}% discount (
               {formatPKR(
-                roundMoney(((baseTotals.subtotal - baseTotals.discount) * REDEEM_PERCENT) / 100),
+                roundMoney(((baseTotals.subtotal - baseTotals.discount) * redeemPercent) / 100),
                 { symbol }
               )}
               )

@@ -121,6 +121,7 @@ const create = asyncHandler(async (req, res) => {
     tax_rate: bodyTaxRate,
     client_request_id = null,
     redeem_rewards = false,
+    reward_offer_id = null,
     digital_order_id = null,
     order_type = null,
     table_number = null,
@@ -325,14 +326,36 @@ const create = asyncHandler(async (req, res) => {
 
     const afterManualDiscount = money(subtotal - discount);
     let rewardDiscountAmount = 0;
-    const wantsRedeem = Boolean(redeem_rewards);
+    let selectedOffer = null;
+    const wantsRedeem = Boolean(redeem_rewards || reward_offer_id);
     if (wantsRedeem) {
       if (!resolvedCustomer || !phone) {
         throw new AppError('Phone number is required to redeem reward points');
       }
+      if (reward_offer_id) {
+        try {
+          const { ensureOffersTable } = require('./rewardOffersController');
+          await ensureOffersTable();
+        } catch {
+          /* table ensure best-effort */
+        }
+        const offerRes = await client.query(
+          `SELECT * FROM reward_offers WHERE id = $1 AND is_active = TRUE`,
+          [reward_offer_id]
+        );
+        selectedOffer = offerRes.rows[0] || null;
+        if (!selectedOffer) throw new AppError('Selected reward offer is not available');
+      }
       const bal = Number(resolvedCustomer.reward_points || resolvedCustomer.loyalty_points || 0);
-      if (bal < 10) throw new AppError('Not enough reward points to redeem (need 10)');
-      rewardDiscountAmount = rewardDiscountForRedeem(afterManualDiscount, true).amount;
+      const needed = Number(selectedOffer?.points_required || 10);
+      if (bal < needed) {
+        throw new AppError(`Not enough reward points to redeem (need ${needed})`);
+      }
+      rewardDiscountAmount = rewardDiscountForRedeem(
+        afterManualDiscount,
+        true,
+        selectedOffer
+      ).amount;
     }
 
     const taxable = money(Math.max(0, afterManualDiscount - rewardDiscountAmount));
@@ -417,6 +440,7 @@ const create = asyncHandler(async (req, res) => {
         orderId: order.id,
         createdBy: req.user.id,
         discountAmount: rewardDiscountAmount,
+        offer: selectedOffer,
       });
       const refreshed = await client.query('SELECT * FROM customers WHERE id = $1', [
         resolvedCustomer.id,

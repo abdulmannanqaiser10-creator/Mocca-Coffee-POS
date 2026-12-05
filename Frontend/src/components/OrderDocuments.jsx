@@ -66,10 +66,19 @@ function thermalStyles(paper = '80mm') {
       margin: 7px 0;
       height: 0;
     }
-    .item-name { flex: 1; font-weight: 900; word-break: break-word; }
-    .qty { font-weight: 900; min-width: 2em; }
-    .price { font-weight: 900; white-space: nowrap; }
-    .block { margin: 0 0 7px; }
+    .item-name { flex: 1; font-weight: 900; word-break: break-word; overflow-wrap: anywhere; }
+    .qty { font-weight: 900; min-width: 2em; flex-shrink: 0; }
+    .price { font-weight: 900; white-space: nowrap; flex-shrink: 0; }
+    .block { margin: 0 0 8px; }
+    .note {
+      font-weight: 800;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
+      margin-top: 2px;
+      line-height: 1.25;
+    }
     h1 {
       font-size: ${paper === '58mm' ? '15px' : '17px'};
       margin: 2px 0 3px;
@@ -100,23 +109,39 @@ function thermalStyles(paper = '80mm') {
   `;
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function wrapPrintDocument(title, bodyHtml, paper = '80mm') {
   return `<!DOCTYPE html><html><head><meta charset="utf-8" /><title>${title}</title>
     <style>${thermalStyles(paper)}</style>
   </head><body>${bodyHtml}</body></html>`;
 }
 
+function itemNotes(item) {
+  const raw = item?.notes ?? item?.note ?? item?.special_instructions ?? '';
+  const text = String(raw || '').trim();
+  return text || '';
+}
+
 function buildKotHtml(order, restaurant) {
   const rows = (order.items || [])
     .map((item) => {
       const size = itemSize(item);
+      const notes = itemNotes(item);
       return `<div class="block">
         <div class="row">
-          <span class="qty">${item.quantity}x</span>
-          <span class="item-name">${cleanItemName(item)}</span>
+          <span class="qty">${escapeHtml(item.quantity)}x</span>
+          <span class="item-name">${escapeHtml(cleanItemName(item))}</span>
         </div>
-        ${size ? `<div class="muted">SIZE: ${size}</div>` : ''}
-        ${item.notes ? `<div class="bold">NOTE: ${item.notes}</div>` : ''}
+        ${size ? `<div class="muted">SIZE: ${escapeHtml(size)}</div>` : ''}
+        ${notes ? `<div class="note">NOTE: ${escapeHtml(notes)}</div>` : ''}
       </div>`;
     })
     .join('');
@@ -167,13 +192,14 @@ function buildBillHtml(order, printer, restaurant, symbol) {
   const rows = (order.items || [])
     .map((item) => {
       const size = itemSize(item);
+      const notes = itemNotes(item);
       return `<div class="block">
         <div class="row">
-          <span class="item-name">${cleanItemName(item)}</span>
+          <span class="item-name">${escapeHtml(cleanItemName(item))}</span>
           <span class="price">${money(item.line_total)}</span>
         </div>
-        <div class="muted">${item.quantity} x ${money(item.unit_price)}${size ? `  |  ${size}` : ''}</div>
-        ${item.notes ? `<div class="muted">Note: ${item.notes}</div>` : ''}
+        <div class="muted">${escapeHtml(item.quantity)} x ${money(item.unit_price)}${size ? `  |  ${escapeHtml(size)}` : ''}</div>
+        ${notes ? `<div class="note">Note: ${escapeHtml(notes)}</div>` : ''}
       </div>`;
     })
     .join('');

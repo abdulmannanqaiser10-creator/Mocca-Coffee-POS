@@ -86,6 +86,14 @@ export function DigitalMenuProvider({ children }) {
       categories,
       items,
       addOns: data?.add_ons?.length ? data.add_ons : FALLBACK_ADDONS,
+      rewardOffers: data?.reward_offers?.length
+        ? data.reward_offers
+        : REWARD_OFFERS.map((o) => ({
+            id: o.id,
+            name: o.label,
+            points_required: o.points,
+            discount_percent: o.percent,
+          })),
       loading,
       error: data ? '' : error,
     };

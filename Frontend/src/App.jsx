@@ -44,29 +44,33 @@ function Protected({ role, roles, children }) {
   return children;
 }
 
-export default function App() {
+function HomeRedirect() {
   const { user, loading } = useAuth();
-
   if (loading) return <Loading label="Starting Mocca POS..." />;
+  if (user) return <Navigate to={user.role === 'admin' ? '/admin' : '/pos'} replace />;
+  return <Navigate to="/login" replace />;
+}
 
+function LoginRoute() {
+  const { user, loading } = useAuth();
+  if (loading) return <Loading label="Checking session..." />;
+  if (user) return <Navigate to={user.role === 'admin' ? '/admin' : '/pos'} replace />;
+  return <Login />;
+}
+
+function CatchAllRedirect() {
+  const { user, loading } = useAuth();
+  if (loading) return <Loading label="Loading..." />;
+  return <Navigate to={user ? (user.role === 'admin' ? '/admin' : '/pos') : '/login'} replace />;
+}
+
+export default function App() {
+  // Public Digital Menu routes must render without waiting on auth hydration,
+  // otherwise customers can sit on a blank/loading screen.
   return (
     <Routes>
-      <Route
-        path="/login"
-        element={
-          user ? <Navigate to={user.role === 'admin' ? '/admin' : '/pos'} replace /> : <Login />
-        }
-      />
-      <Route
-        path="/"
-        element={
-          user ? (
-            <Navigate to={user.role === 'admin' ? '/admin' : '/pos'} replace />
-          ) : (
-            <Navigate to="/login" replace />
-          )
-        }
-      />
+      <Route path="/login" element={<LoginRoute />} />
+      <Route path="/" element={<HomeRedirect />} />
 
       {/* Customer Digital Menu — QR path /Digitalmenu/t/:tableNumber */}
       <Route path="/Digitalmenu/t/:tableNumber" element={<DigitalMenuLayout />}>
@@ -134,15 +138,7 @@ export default function App() {
         <Route path="settings" element={<Settings />} />
       </Route>
 
-      <Route
-        path="*"
-        element={
-          <Navigate
-            to={user ? (user.role === 'admin' ? '/admin' : '/pos') : '/login'}
-            replace
-          />
-        }
-      />
+      <Route path="*" element={<CatchAllRedirect />} />
     </Routes>
   );
 }

@@ -64,7 +64,7 @@ function formatDisplayPhone(phone) {
 export function DigitalHomePage() {
   const navigate = useNavigate();
   const toast = useDigitalToast();
-  const { basePath, featured, table, apiBase, tableId, taxRate } = useDigitalMenu();
+  const { basePath, featured, table, apiBase, tableId, taxRate, rewardOffers } = useDigitalMenu();
   const [busy, setBusy] = useState('');
 
   async function notify(type, message) {
@@ -187,13 +187,15 @@ export function DigitalHomePage() {
                 </Link>
               </div>
               <div className="mt-3 space-y-2">
-                {REWARD_OFFERS.map((o) => (
+                {(rewardOffers || REWARD_OFFERS).slice(0, 4).map((o) => (
                   <div
                     key={o.id}
                     className="flex items-center justify-between rounded-[16px] border border-mocca-border px-3 py-2.5"
                   >
-                    <span className="text-sm font-medium">{o.label}</span>
-                    <span className="mocca-price-pill">{o.points} pts</span>
+                    <span className="text-sm font-medium">{o.name || o.label}</span>
+                    <span className="mocca-price-pill">
+                      {o.points_required || o.points} pts
+                    </span>
                   </div>
                 ))}
               </div>

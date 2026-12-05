@@ -41,11 +41,14 @@ async function findOrCreateCustomerByPhone(client, phone, name = null) {
   return created.rows[0];
 }
 
-function rewardDiscountForRedeem(subtotalAfterOtherDiscounts, redeem) {
-  if (!redeem) return { points: 0, amount: 0 };
+function rewardDiscountForRedeem(subtotalAfterOtherDiscounts, redeem, offer = null) {
+  if (!redeem) return { points: 0, amount: 0, percent: 0 };
+  const points = Number(offer?.points_required || offer?.points || REDEEM_POINTS);
+  const percent = Number(offer?.discount_percent || offer?.percent || REDEEM_DISCOUNT_PERCENT);
   return {
-    points: REDEEM_POINTS,
-    amount: roundMoney((Number(subtotalAfterOtherDiscounts) * REDEEM_DISCOUNT_PERCENT) / 100),
+    points,
+    percent,
+    amount: roundMoney((Number(subtotalAfterOtherDiscounts) * percent) / 100),
   };
 }
 
@@ -93,12 +96,14 @@ async function applyRewardEarn(client, { customer, orderId, createdBy }) {
   return { points: POINTS_PER_ORDER, balance: row.reward_points };
 }
 
-async function applyRewardRedeem(client, { customer, orderId, createdBy, discountAmount }) {
+async function applyRewardRedeem(client, { customer, orderId, createdBy, discountAmount, offer = null }) {
   if (!customer?.id || !orderId) return null;
   const phone = normalizePhone(customer.phone);
+  const pointsNeeded = Number(offer?.points_required || offer?.points || REDEEM_POINTS);
+  const percent = Number(offer?.discount_percent || offer?.percent || REDEEM_DISCOUNT_PERCENT);
   const balance = Number(customer.reward_points || customer.loyalty_points || 0);
-  if (balance < REDEEM_POINTS) {
-    throw new Error('Not enough reward points to redeem');
+  if (balance < pointsNeeded) {
+    throw new Error(`Not enough reward points to redeem (need ${pointsNeeded})`);
   }
 
   const existing = await client.query(
@@ -116,7 +121,7 @@ async function applyRewardRedeem(client, { customer, orderId, createdBy, discoun
          updated_at = NOW()
      WHERE id = $2
      RETURNING *`,
-    [REDEEM_POINTS, customer.id]
+    [pointsNeeded, customer.id]
   );
   const row = updated.rows[0];
   await client.query(
@@ -127,9 +132,9 @@ async function applyRewardRedeem(client, { customer, orderId, createdBy, discoun
       row.id,
       phone,
       orderId,
-      -REDEEM_POINTS,
+      -pointsNeeded,
       row.reward_points,
-      `Redeemed ${REDEEM_POINTS} points for ${REDEEM_DISCOUNT_PERCENT}% discount`,
+      `Redeemed ${pointsNeeded} points for ${percent}% discount${offer?.name ? ` (${offer.name})` : ''}`,
       createdBy || null,
     ]
   );
@@ -137,9 +142,9 @@ async function applyRewardRedeem(client, { customer, orderId, createdBy, discoun
     `UPDATE orders
      SET reward_points_redeemed = $1, reward_discount_amount = $2
      WHERE id = $3`,
-    [REDEEM_POINTS, discountAmount || 0, orderId]
+    [pointsNeeded, discountAmount || 0, orderId]
   );
-  return { points: REDEEM_POINTS, balance: row.reward_points, discountAmount };
+  return { points: pointsNeeded, balance: row.reward_points, discountAmount, percent };
 }
 
 module.exports = {

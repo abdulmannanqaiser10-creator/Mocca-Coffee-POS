@@ -1,6 +1,5 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
   Bell,
   Gift,
@@ -19,7 +18,10 @@ const ToastCtx = createContext(null);
 export function DigitalToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const push = useCallback((message, tone = 'ok') => {
-    const id = crypto.randomUUID();
+    const id =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `t-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     setToasts((t) => [...t, { id, message, tone }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2800);
   }, []);
@@ -35,23 +37,18 @@ export function DigitalToastProvider({ children }) {
       {children}
       <div className="pointer-events-none fixed inset-x-0 top-3 z-[90] flex justify-center px-4">
         <div className="flex w-full max-w-md flex-col gap-2">
-          <AnimatePresence>
-            {toasts.map((t) => (
-              <motion.div
-                key={t.id}
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                className={`pointer-events-auto rounded-pill border px-4 py-3 text-center text-sm font-semibold shadow-mocca ${
-                  t.tone === 'err'
-                    ? 'border-red-200 bg-[#fff1f0] text-[#9b2c2c]'
-                    : 'border-mocca-border bg-mocca-surface text-mocca-ink'
-                }`}
-              >
-                {t.message}
-              </motion.div>
-            ))}
-          </AnimatePresence>
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className={`pointer-events-auto rounded-pill border px-4 py-3 text-center text-sm font-semibold shadow-mocca ${
+                t.tone === 'err'
+                  ? 'border-red-200 bg-[#fff1f0] text-[#9b2c2c]'
+                  : 'border-mocca-border bg-mocca-surface text-mocca-ink'
+              }`}
+            >
+              {t.message}
+            </div>
+          ))}
         </div>
       </div>
     </ToastCtx.Provider>

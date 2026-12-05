@@ -1,21 +1,34 @@
 import { useEffect, useState } from 'react';
-import { Gift, Users, ArrowUpRight, ArrowDownRight, Coins, Search } from 'lucide-react';
+import { Gift, Users, ArrowUpRight, ArrowDownRight, Coins, Search, Plus, Pencil, Trash2 } from 'lucide-react';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import Loading from '../../components/Loading';
+import Modal from '../../components/Modal';
 
 const emptyAdjust = { phone: '', points: '', reason: '' };
+const emptyOffer = {
+  name: '',
+  points_required: '',
+  discount_percent: '',
+  description: '',
+  is_active: true,
+};
 
 export default function Rewards() {
   const [summary, setSummary] = useState(null);
   const [customers, setCustomers] = useState([]);
   const [transactions, setTransactions] = useState([]);
+  const [offers, setOffers] = useState([]);
   const [txPage, setTxPage] = useState(1);
   const [txPages, setTxPages] = useState(1);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [form, setForm] = useState(emptyAdjust);
   const [saving, setSaving] = useState(false);
+  const [offerOpen, setOfferOpen] = useState(false);
+  const [offerForm, setOfferForm] = useState(emptyOffer);
+  const [editingOfferId, setEditingOfferId] = useState(null);
+  const [offerSaving, setOfferSaving] = useState(false);
   const toast = useToast();
 
   async function load(opts = {}) {
@@ -23,14 +36,16 @@ export default function Rewards() {
     const page = opts.page ?? txPage;
     setLoading(true);
     try {
-      const [sumRes, custRes, txRes] = await Promise.all([
+      const [sumRes, custRes, txRes, offerRes] = await Promise.all([
         api.get('/rewards/summary'),
         api.get('/rewards/customers', { params: q.trim() ? { search: q.trim() } : {} }),
         api.get('/rewards/transactions', { params: { page, limit: 15 } }),
+        api.get('/rewards/offers'),
       ]);
       setSummary(sumRes.data.data || null);
       setCustomers(custRes.data.data || []);
       setTransactions(txRes.data.data || []);
+      setOffers(offerRes.data.data || []);
       setTxPage(txRes.data.pagination?.page || page);
       setTxPages(txRes.data.pagination?.totalPages || 1);
     } catch (err) {
@@ -84,6 +99,77 @@ export default function Rewards() {
     }
   }
 
+  function openCreateOffer() {
+    setEditingOfferId(null);
+    setOfferForm(emptyOffer);
+    setOfferOpen(true);
+  }
+
+  function openEditOffer(offer) {
+    setEditingOfferId(offer.id);
+    setOfferForm({
+      name: offer.name || '',
+      points_required: String(offer.points_required ?? ''),
+      discount_percent: String(offer.discount_percent ?? ''),
+      description: offer.description || '',
+      is_active: offer.is_active !== false,
+    });
+    setOfferOpen(true);
+  }
+
+  async function saveOffer(e) {
+    e.preventDefault();
+    if (offerSaving) return;
+    const points = Number(offerForm.points_required);
+    const percent = Number(offerForm.discount_percent);
+    if (!offerForm.name.trim()) {
+      toast.error('Reward name is required');
+      return;
+    }
+    if (!Number.isFinite(points) || points <= 0) {
+      toast.error('Required points must be greater than 0');
+      return;
+    }
+    if (!Number.isFinite(percent) || percent <= 0 || percent > 100) {
+      toast.error('Discount percent must be between 0 and 100');
+      return;
+    }
+    setOfferSaving(true);
+    try {
+      const payload = {
+        name: offerForm.name.trim(),
+        points_required: points,
+        discount_percent: percent,
+        description: offerForm.description.trim() || null,
+        is_active: Boolean(offerForm.is_active),
+      };
+      if (editingOfferId) {
+        await api.put(`/rewards/offers/${editingOfferId}`, payload);
+        toast.success('Reward updated');
+      } else {
+        await api.post('/rewards/offers', payload);
+        toast.success('Reward created');
+      }
+      setOfferOpen(false);
+      await load();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setOfferSaving(false);
+    }
+  }
+
+  async function deleteOffer(offer) {
+    if (!window.confirm(`Delete reward "${offer.name}"?`)) return;
+    try {
+      await api.delete(`/rewards/offers/${offer.id}`);
+      toast.success('Reward deleted');
+      await load();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  }
+
   const cards = [
     {
       label: 'Registered customers',
@@ -100,11 +186,16 @@ export default function Rewards() {
       <div className="page-toolbar">
         <div>
           <h3>Rewards</h3>
-          <p>Loyalty balances, history and manual adjustments</p>
+          <p>Loyalty balances, history and configurable redemption offers</p>
         </div>
-        <button type="button" className="btn btn-ghost" onClick={() => load()}>
-          Refresh
-        </button>
+        <div className="row-actions">
+          <button type="button" className="btn btn-ghost" onClick={() => load()}>
+            Refresh
+          </button>
+          <button type="button" className="btn btn-primary" onClick={openCreateOffer}>
+            <Plus size={16} /> Add Reward
+          </button>
+        </div>
       </div>
 
       <div className="stat-grid">
@@ -120,6 +211,64 @@ export default function Rewards() {
           </div>
         ))}
       </div>
+
+      <section className="panel">
+        <div className="panel-head">
+          <h3>
+            <Gift size={18} style={{ display: 'inline', marginRight: 6 }} />
+            Reward offers
+          </h3>
+          <small>Used in POS checkout and Digital Menu</small>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Points</th>
+                <th>Discount</th>
+                <th>Status</th>
+                <th>Description</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {offers.map((o) => (
+                <tr key={o.id}>
+                  <td>
+                    <strong>{o.name}</strong>
+                  </td>
+                  <td>{o.points_required}</td>
+                  <td>{Number(o.discount_percent)}%</td>
+                  <td>
+                    <span className={`badge ${o.is_active ? 'ok' : 'off'}`}>
+                      {o.is_active ? 'Active' : 'Inactive'}
+                    </span>
+                  </td>
+                  <td>{o.description || '—'}</td>
+                  <td>
+                    <div className="row-actions">
+                      <button type="button" className="btn btn-ghost" onClick={() => openEditOffer(o)}>
+                        <Pencil size={14} /> Edit
+                      </button>
+                      <button type="button" className="btn btn-ghost" onClick={() => deleteOffer(o)}>
+                        <Trash2 size={14} /> Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!offers.length && (
+                <tr>
+                  <td colSpan={6} className="empty-state">
+                    No reward offers yet. Click Add Reward to create one.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <section className="panel">
         <div className="panel-head">
@@ -287,6 +436,73 @@ export default function Rewards() {
           </section>
         </>
       )}
+
+      <Modal
+        open={offerOpen}
+        title={editingOfferId ? 'Edit Reward' : 'Add Reward'}
+        onClose={() => setOfferOpen(false)}
+      >
+        <form className="stack" onSubmit={saveOffer}>
+          <label>
+            Reward name
+            <input
+              required
+              value={offerForm.name}
+              onChange={(e) => setOfferForm({ ...offerForm, name: e.target.value })}
+              placeholder="15% Discount"
+            />
+          </label>
+          <label>
+            Required points
+            <input
+              type="number"
+              min="1"
+              step="1"
+              required
+              value={offerForm.points_required}
+              onChange={(e) => setOfferForm({ ...offerForm, points_required: e.target.value })}
+              placeholder="10"
+            />
+          </label>
+          <label>
+            Discount percentage
+            <input
+              type="number"
+              min="0.01"
+              max="100"
+              step="0.01"
+              required
+              value={offerForm.discount_percent}
+              onChange={(e) => setOfferForm({ ...offerForm, discount_percent: e.target.value })}
+              placeholder="15"
+            />
+          </label>
+          <label>
+            Description (optional)
+            <input
+              value={offerForm.description}
+              onChange={(e) => setOfferForm({ ...offerForm, description: e.target.value })}
+              placeholder="Redeem points for percentage off"
+            />
+          </label>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={Boolean(offerForm.is_active)}
+              onChange={(e) => setOfferForm({ ...offerForm, is_active: e.target.checked })}
+            />
+            Active
+          </label>
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setOfferOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={offerSaving}>
+              {offerSaving ? 'Saving…' : editingOfferId ? 'Save changes' : 'Create reward'}
+            </button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

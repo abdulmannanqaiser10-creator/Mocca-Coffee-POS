@@ -23,6 +23,7 @@ const purchases = require('../controllers/purchasesController');
 const recipes = require('../controllers/recipesController');
 const tables = require('../controllers/tablesController');
 const rewards = require('../controllers/rewardsController');
+const rewardOffers = require('../controllers/rewardOffersController');
 const digitalMenu = require('../controllers/digitalMenuController');
 const inventoryBuild = require('../controllers/inventoryBuildController');
 const router = express.Router();
@@ -226,6 +227,13 @@ router.delete('/recipes/:id', authenticate, requireRole('admin'), recipes.remove
 
 // Dining tables (admin)
 router.get('/tables', authenticate, requireRole('admin'), tables.list);
+router.post('/tables', authenticate, requireRole('admin'), tables.create);
+router.get(
+  '/tables/:tableNumber/active-order',
+  authenticate,
+  requireRole('admin', 'cashier'),
+  tables.activeDigitalOrder
+);
 router.get('/tables/:tableNumber', authenticate, requireRole('admin'), tables.getOne);
 
 // Rewards
@@ -234,6 +242,15 @@ router.get('/rewards/customers', authenticate, requireRole('admin'), rewards.cus
 router.get('/rewards/transactions', authenticate, requireRole('admin'), rewards.transactions);
 router.get('/rewards/lookup', authenticate, requireRole('admin', 'cashier'), rewards.lookup);
 router.post('/rewards/adjust', authenticate, requireRole('admin'), rewards.adjust);
+router.get('/rewards/offers', authenticate, requireRole('admin', 'cashier'), rewardOffers.list);
+router.post('/rewards/offers', authenticate, requireRole('admin'), rewardOffers.create);
+router.put('/rewards/offers/:id', authenticate, requireRole('admin'), rewardOffers.update);
+router.delete('/rewards/offers/:id', authenticate, requireRole('admin'), rewardOffers.remove);
+// Public active offers for digital menu
+router.get('/digital-menu/reward-offers', async (req, res, next) => {
+  req.query.active = 'true';
+  return rewardOffers.list(req, res, next);
+});
 
 // Build estimated recipes from menu (admin)
 router.post(

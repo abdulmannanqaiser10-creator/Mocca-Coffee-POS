@@ -682,9 +682,15 @@ export function DigitalCartPage() {
 export function DigitalCheckoutPage() {
   const navigate = useNavigate();
   const toast = useDigitalToast();
-  const { basePath, table, tables, tableId, taxRate, apiBase } = useDigitalMenu();
+  const { basePath, table, tables, tableId, taxRate, apiBase, rewardOffers } = useDigitalMenu();
   const items = useDigitalCartStore((s) => s.items);
   const clearCart = useDigitalCartStore((s) => s.clearCart);
+  const offers = (rewardOffers || []).map((o) => ({
+    id: o.id,
+    label: o.name || o.label,
+    points: Number(o.points_required || o.points || 0),
+    percent: Number(o.discount_percent || o.percent || 0),
+  }));
 
   const urlTable = String(table?.table_number ?? (Number(tableId) || ''));
   const tableOptions = (tables?.length ? tables : [{ table_number: 1 }, { table_number: 2 }, { table_number: 3 }, { table_number: 4 }]).map(
@@ -720,7 +726,7 @@ export function DigitalCheckoutPage() {
     return () => clearTimeout(handle);
   }, [phone, apiBase]);
 
-  const selectedOffer = REWARD_OFFERS.find((o) => o.id === rewardId) || null;
+  const selectedOffer = offers.find((o) => o.id === rewardId) || null;
   const points = Number(member?.reward_points || 0);
   const canUseOffer = selectedOffer && points >= selectedOffer.points;
   const discountAmount = canUseOffer
@@ -942,7 +948,7 @@ export function DigitalCheckoutPage() {
               ) : (
                 <div className="mt-3 space-y-2">
                   <p className="text-sm">Available points: <strong>{points}</strong></p>
-                  {REWARD_OFFERS.map((o) => {
+                  {offers.map((o) => {
                     const enough = points >= o.points;
                     const active = rewardId === o.id;
                     return (

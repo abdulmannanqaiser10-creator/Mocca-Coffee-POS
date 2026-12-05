@@ -151,6 +151,8 @@ router.get('/digital-menu/t/:tableNumber', digitalMenu.publicGetByTable);
 router.post('/digital-menu/orders', digitalMenu.publicPlaceOrder);
 router.post('/digital-menu/service-requests', digitalMenu.publicServiceRequest);
 router.post('/digital-menu/rewards', digitalMenu.publicJoinRewards);
+router.get('/digital-menu/rewards/lookup', digitalMenu.publicLookupRewards);
+router.get('/digital-menu/rewards/history', digitalMenu.publicRewardsHistory);
 
 // Cashier inbox for digital orders / waiter / bill
 router.get(

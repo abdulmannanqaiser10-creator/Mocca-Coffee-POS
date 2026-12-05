@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { Coffee } from 'lucide-react';
 import Loading from '../../../components/Loading';
 import { DigitalMenuProvider, useDigitalMenu } from './DigitalMenuContext';
-import { DigitalToastProvider } from './components';
+import { DigitalBottomNav, DigitalToastProvider } from './components';
 import { useDigitalCartStore } from './cartStore';
 import '../../../mocca/styles/mocca.css';
 
@@ -42,6 +42,7 @@ function Shell() {
       <DigitalToastProvider>
         <div className="mocca-shell">
           <Outlet />
+          <DigitalBottomNav />
         </div>
       </DigitalToastProvider>
     </div>

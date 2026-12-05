@@ -56,7 +56,118 @@ async function ensureDigitalMenuSchema() {
     CREATE INDEX IF NOT EXISTS idx_digital_service_requests_status_created
       ON digital_service_requests (status, created_at DESC)
   `);
+  await pool.query(`
+    ALTER TABLE digital_menu_orders
+      ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS reward_points_redeemed INTEGER NOT NULL DEFAULT 0,
+      ADD COLUMN IF NOT EXISTS reward_points_earned INTEGER NOT NULL DEFAULT 0
+  `);
   digitalSchemaReady = true;
+}
+
+const DIGITAL_WELCOME_POINTS = 10;
+const DIGITAL_EARN_POINTS = 10;
+
+async function getCustomerByPhone(phone) {
+  const normalized = normalizePhone(phone);
+  if (!normalized) return null;
+  const existing = await pool.query(
+    `SELECT * FROM customers
+     WHERE phone IS NOT NULL AND LOWER(TRIM(phone)) = LOWER(TRIM($1))
+     ORDER BY updated_at DESC
+     LIMIT 1`,
+    [normalized]
+  );
+  return existing.rows[0] || null;
+}
+
+async function creditDigitalWelcome(client, customer) {
+  const phone = normalizePhone(customer.phone);
+  const already = await client.query(
+    `SELECT id FROM reward_transactions
+     WHERE customer_id = $1 AND transaction_type = 'earn' AND reason = 'Welcome bonus'
+     LIMIT 1`,
+    [customer.id]
+  );
+  if (already.rowCount) return customer;
+
+  const updated = await client.query(
+    `UPDATE customers
+     SET reward_points = COALESCE(reward_points, 0) + $1,
+         loyalty_points = COALESCE(loyalty_points, 0) + $1,
+         updated_at = NOW()
+     WHERE id = $2
+     RETURNING *`,
+    [DIGITAL_WELCOME_POINTS, customer.id]
+  );
+  const row = updated.rows[0];
+  await client.query(
+    `INSERT INTO reward_transactions
+      (customer_id, customer_phone, order_id, points, balance_after, transaction_type, reason)
+     VALUES ($1,$2,NULL,$3,$4,'earn',$5)`,
+    [row.id, phone, DIGITAL_WELCOME_POINTS, row.reward_points, 'Welcome bonus']
+  );
+  return row;
+}
+
+async function redeemDigitalPoints(client, customer, points, reason) {
+  const phone = normalizePhone(customer.phone);
+  const balance = Number(customer.reward_points || customer.loyalty_points || 0);
+  if (balance < points) throw new AppError('Not enough reward points');
+  const updated = await client.query(
+    `UPDATE customers
+     SET reward_points = GREATEST(0, COALESCE(reward_points, 0) - $1),
+         loyalty_points = GREATEST(0, COALESCE(loyalty_points, 0) - $1),
+         updated_at = NOW()
+     WHERE id = $2
+     RETURNING *`,
+    [points, customer.id]
+  );
+  const row = updated.rows[0];
+  await client.query(
+    `INSERT INTO reward_transactions
+      (customer_id, customer_phone, order_id, points, balance_after, transaction_type, reason)
+     VALUES ($1,$2,NULL,$3,$4,'redeem',$5)`,
+    [row.id, phone, -Math.abs(points), row.reward_points, reason || `Redeemed ${points} points`]
+  );
+  return row;
+}
+
+async function earnDigitalOrderPoints(client, orderRow) {
+  if (!orderRow?.customer_phone) return null;
+  if (Number(orderRow.reward_points_earned || 0) > 0) return null;
+  const customer = await findOrCreateCustomerByPhone(client, orderRow.customer_phone, orderRow.customer_name);
+  if (!customer) return null;
+  const phone = normalizePhone(customer.phone);
+  const updated = await client.query(
+    `UPDATE customers
+     SET reward_points = COALESCE(reward_points, 0) + $1,
+         loyalty_points = COALESCE(loyalty_points, 0) + $1,
+         updated_at = NOW()
+     WHERE id = $2
+     RETURNING *`,
+    [DIGITAL_EARN_POINTS, customer.id]
+  );
+  const row = updated.rows[0];
+  await client.query(
+    `INSERT INTO reward_transactions
+      (customer_id, customer_phone, order_id, points, balance_after, transaction_type, reason)
+     VALUES ($1,$2,NULL,$3,$4,'earn',$5)`,
+    [
+      row.id,
+      phone,
+      DIGITAL_EARN_POINTS,
+      row.reward_points,
+      `Order accepted · ${orderRow.order_number}`,
+    ]
+  );
+  await client.query(
+    `UPDATE digital_menu_orders
+     SET reward_points_earned = $1, updated_at = NOW()
+     WHERE id = $2`,
+    [DIGITAL_EARN_POINTS, orderRow.id]
+  );
+  return row;
 }
 
 async function getTaxRate() {
@@ -182,9 +293,9 @@ const publicGetByTable = asyncHandler(async (req, res) => {
       categories: catalog.categories,
       menu_items: catalog.menu_items,
       add_ons: [
-        { id: 'extra-shot', name: 'Extra Shot', price: 100 },
-        { id: 'caramel-syrup', name: 'Caramel Syrup', price: 80 },
-        { id: 'whipped-cream', name: 'Whipped Cream', price: 80 },
+        { id: 'extra-ice', name: 'Extra Ice', price: 50 },
+        { id: 'lemon', name: 'Lemon', price: 50 },
+        { id: 'mint-leaves', name: 'Mint Leaves', price: 30 },
       ],
     },
   });
@@ -201,6 +312,8 @@ const publicPlaceOrder = asyncHandler(async (req, res) => {
     customer_name = null,
     items = [],
     notes = null,
+    reward_redeem_points = 0,
+    reward_discount_percent = 0,
   } = req.body || {};
 
   if (!Array.isArray(items) || !items.length) {
@@ -274,26 +387,51 @@ const publicPlaceOrder = asyncHandler(async (req, res) => {
     });
   }
 
-  const taxAmount = money(subtotal * taxRate);
-  const total = money(subtotal + taxAmount);
+  let discountAmount = 0;
+  let redeemedPoints = 0;
+  const redeemPts = Number(reward_redeem_points || 0);
+  const redeemPct = Number(reward_discount_percent || 0);
+  if (redeemPts > 0 && (redeemPts === 20 || redeemPts === 40)) {
+    const pct = redeemPts === 20 ? 10 : 20;
+    if (!redeemPct || Number(redeemPct) === pct) {
+      discountAmount = money(subtotal * (pct / 100));
+      redeemedPoints = redeemPts;
+    }
+  }
+
+  const taxable = money(Math.max(0, subtotal - discountAmount));
+  const taxAmount = money(taxable * taxRate);
+  const total = money(taxable + taxAmount);
 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const phone = customer_phone ? normalizePhone(customer_phone) : null;
+    if (redeemedPoints > 0) {
+      if (!phone) throw new AppError('Phone required to redeem rewards');
+      const customer = await findOrCreateCustomerByPhone(client, phone, customer_name);
+      await redeemDigitalPoints(
+        client,
+        customer,
+        redeemedPoints,
+        `Checkout redeem · ${redeemedPoints} pts`
+      );
+    }
+
     const orderNumber = await nextDigitalOrderNumber(client);
     const inserted = await client.query(
       `INSERT INTO digital_menu_orders (
          order_number, table_number, dining_type, payment_method,
          customer_phone, customer_name, subtotal, tax_amount, tax_rate, total,
-         items_json, notes, status
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending')
+         items_json, notes, status, discount_amount, reward_points_redeemed
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending',$13,$14)
        RETURNING *`,
       [
         orderNumber,
         tableNumber,
         diningType,
         String(payment_method || 'counter'),
-        customer_phone ? normalizePhone(customer_phone) : null,
+        phone,
         customer_name || null,
         subtotal,
         taxAmount,
@@ -301,6 +439,8 @@ const publicPlaceOrder = asyncHandler(async (req, res) => {
         total,
         JSON.stringify(normalized),
         notes || null,
+        discountAmount,
+        redeemedPoints,
       ]
     );
     await client.query('COMMIT');
@@ -310,7 +450,7 @@ const publicPlaceOrder = asyncHandler(async (req, res) => {
       data: {
         ...inserted.rows[0],
         items: normalized,
-        est_time: '15 – 20 min',
+        est_time: '15–25 minutes',
       },
     });
   } catch (err) {
@@ -354,15 +494,75 @@ const publicJoinRewards = asyncHandler(async (req, res) => {
     throw new AppError('Enter a valid Pakistani mobile number');
   }
   const name = req.body?.name ? String(req.body.name).trim() : null;
-  const customer = await findOrCreateCustomerByPhone(pool, phone, name);
-  res.status(201).json({
+  const existing = await getCustomerByPhone(phone);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    let customer = await findOrCreateCustomerByPhone(client, phone, name);
+    const isNew = !existing;
+    if (isNew) {
+      customer = await creditDigitalWelcome(client, customer);
+    }
+    await client.query('COMMIT');
+    res.status(isNew ? 201 : 200).json({
+      success: true,
+      message: isNew ? 'Welcome to MOCCA Rewards' : 'Rewards account loaded',
+      data: {
+        phone: customer.phone || phone,
+        customer_id: customer.id,
+        reward_points: customer.reward_points ?? customer.loyalty_points ?? 0,
+        welcome_bonus: isNew ? DIGITAL_WELCOME_POINTS : 0,
+        createdAt: customer.created_at || new Date().toISOString(),
+      },
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+});
+
+const publicLookupRewards = asyncHandler(async (req, res) => {
+  const phone = normalizePhone(req.query?.phone || req.body?.phone);
+  if (!phone) throw new AppError('Phone is required');
+  const customer = await getCustomerByPhone(phone);
+  if (!customer) {
+    return res.json({ success: true, data: null });
+  }
+  res.json({
     success: true,
-    message: 'Welcome to MOCCA Rewards',
     data: {
       phone: customer.phone || phone,
       customer_id: customer.id,
       reward_points: customer.reward_points ?? customer.loyalty_points ?? 0,
-      createdAt: new Date().toISOString(),
+      name: customer.name || null,
+    },
+  });
+});
+
+const publicRewardsHistory = asyncHandler(async (req, res) => {
+  const phone = normalizePhone(req.query?.phone || req.body?.phone);
+  if (!phone) throw new AppError('Phone is required');
+  const customer = await getCustomerByPhone(phone);
+  if (!customer) throw new AppError('Rewards account not found', 404);
+  const txs = await pool.query(
+    `SELECT id, points, balance_after, transaction_type, reason, created_at
+     FROM reward_transactions
+     WHERE customer_id = $1 OR LOWER(TRIM(customer_phone)) = LOWER(TRIM($2))
+     ORDER BY created_at DESC
+     LIMIT 100`,
+    [customer.id, phone]
+  );
+  res.json({
+    success: true,
+    data: {
+      member: {
+        phone: customer.phone || phone,
+        customer_id: customer.id,
+        reward_points: customer.reward_points ?? customer.loyalty_points ?? 0,
+      },
+      transactions: txs.rows,
     },
   });
 });
@@ -410,12 +610,32 @@ const markInboxSeen = asyncHandler(async (req, res) => {
   await ensureDigitalMenuSchema();
   const { order_ids = [], request_ids = [] } = req.body || {};
   if (Array.isArray(order_ids) && order_ids.length) {
-    await pool.query(
-      `UPDATE digital_menu_orders
-       SET status = 'seen', seen_at = COALESCE(seen_at, NOW()), updated_at = NOW()
-       WHERE id = ANY($1::uuid[]) AND status = 'pending'`,
-      [order_ids]
-    );
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const pending = await client.query(
+        `SELECT * FROM digital_menu_orders
+         WHERE id = ANY($1::uuid[]) AND status IN ('pending', 'seen')`,
+        [order_ids]
+      );
+      await client.query(
+        `UPDATE digital_menu_orders
+         SET status = 'accepted',
+             seen_at = COALESCE(seen_at, NOW()),
+             updated_at = NOW()
+         WHERE id = ANY($1::uuid[]) AND status IN ('pending', 'seen')`,
+        [order_ids]
+      );
+      for (const row of pending.rows) {
+        await earnDigitalOrderPoints(client, row);
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
   }
   if (Array.isArray(request_ids) && request_ids.length) {
     await pool.query(
@@ -433,6 +653,8 @@ module.exports = {
   publicPlaceOrder,
   publicServiceRequest,
   publicJoinRewards,
+  publicLookupRewards,
+  publicRewardsHistory,
   inbox,
   markInboxSeen,
 };

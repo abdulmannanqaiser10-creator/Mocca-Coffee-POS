@@ -70,13 +70,15 @@ export const useDigitalCartStore = create(
 
       clearCart: () => set({ items: [] }),
 
-      totals: (taxRate = 0.1) => {
+      totals: (taxRate = 0.1, discountAmount = 0) => {
         const items = get().items;
         const subtotal = items.reduce((sum, l) => sum + Number(l.unit_price) * l.quantity, 0);
-        const tax = Math.round(subtotal * Number(taxRate || 0));
-        const total = subtotal + tax;
+        const discount = Math.min(Math.max(0, Number(discountAmount) || 0), subtotal);
+        const taxable = Math.max(0, subtotal - discount);
+        const tax = Math.round(taxable * Number(taxRate || 0));
+        const total = taxable + tax;
         const count = items.reduce((sum, l) => sum + l.quantity, 0);
-        return { subtotal, tax, total, count };
+        return { subtotal, discount, tax, total, count };
       },
     }),
     {

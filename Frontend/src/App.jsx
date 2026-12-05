@@ -28,6 +28,8 @@ import {
   DigitalMenuPage,
   DigitalOrderConfirmedPage,
   DigitalProductPage,
+  DigitalRewardsHistoryPage,
+  DigitalRewardsMePage,
   DigitalRewardsPage,
 } from './pages/public/digital/pages';
 
@@ -75,6 +77,8 @@ export default function App() {
         <Route path="checkout" element={<DigitalCheckoutPage />} />
         <Route path="order-confirmed" element={<DigitalOrderConfirmedPage />} />
         <Route path="rewards" element={<DigitalRewardsPage />} />
+        <Route path="rewards/me" element={<DigitalRewardsMePage />} />
+        <Route path="rewards/history" element={<DigitalRewardsHistoryPage />} />
       </Route>
       <Route path="/digitalmenu/t/:tableNumber" element={<DigitalMenuLayout />}>
         <Route index element={<DigitalHomePage />} />
@@ -84,6 +88,8 @@ export default function App() {
         <Route path="checkout" element={<DigitalCheckoutPage />} />
         <Route path="order-confirmed" element={<DigitalOrderConfirmedPage />} />
         <Route path="rewards" element={<DigitalRewardsPage />} />
+        <Route path="rewards/me" element={<DigitalRewardsMePage />} />
+        <Route path="rewards/history" element={<DigitalRewardsHistoryPage />} />
       </Route>
 
       <Route

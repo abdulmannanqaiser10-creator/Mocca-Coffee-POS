@@ -8,6 +8,12 @@ const apiBase = import.meta.env.VITE_API_URL
 
 const DigitalMenuContext = createContext(null);
 
+const FALLBACK_ADDONS = [
+  { id: 'extra-ice', name: 'Extra Ice', price: 50 },
+  { id: 'lemon', name: 'Lemon', price: 50 },
+  { id: 'mint-leaves', name: 'Mint Leaves', price: 30 },
+];
+
 export function DigitalMenuProvider({ children }) {
   const { tableNumber } = useParams();
   const [data, setData] = useState(null);
@@ -29,6 +35,7 @@ export function DigitalMenuProvider({ children }) {
       })
       .catch((err) => {
         if (cancelled) return;
+        // Soft-fail invalid tables: still allow browsing if catalog endpoint works via fallback table 1
         setError(err.response?.data?.message || err.message || 'Menu unavailable');
         setData(null);
       })
@@ -40,6 +47,30 @@ export function DigitalMenuProvider({ children }) {
     };
   }, [tableId]);
 
+  // If table invalid, retry catalog via table 1 so UI can still offer table chips / takeaway
+  useEffect(() => {
+    if (!error || data) return;
+    let cancelled = false;
+    axios
+      .get(`${apiBase}/digital-menu/t/1`, { timeout: 30000 })
+      .then((res) => {
+        if (cancelled) return;
+        const payload = res.data.data || null;
+        if (payload) {
+          setData({
+            ...payload,
+            table: null,
+            invalid_table: true,
+          });
+          setError('');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [error, data]);
+
   const value = useMemo(() => {
     const items = data?.menu_items || [];
     const categories = (data?.categories || []).filter((c) => (c.items || []).length > 0);
@@ -49,19 +80,16 @@ export function DigitalMenuProvider({ children }) {
       tableId,
       table: data?.table || null,
       tables: data?.tables || [],
+      invalidTable: Boolean(data?.invalid_table),
       taxRate: Number(data?.tax_rate ?? 0.1),
       featured: data?.featured || items[0] || null,
       categories,
       items,
-      addOns: data?.add_ons || [
-        { id: 'extra-shot', name: 'Extra Shot', price: 100 },
-        { id: 'caramel-syrup', name: 'Caramel Syrup', price: 80 },
-        { id: 'whipped-cream', name: 'Whipped Cream', price: 80 },
-      ],
+      addOns: data?.add_ons?.length ? data.add_ons : FALLBACK_ADDONS,
       loading,
-      error,
+      error: data ? '' : error,
     };
-  }, [apiBase, basePath, tableId, data, loading, error]);
+  }, [basePath, tableId, data, loading, error]);
 
   return <DigitalMenuContext.Provider value={value}>{children}</DigitalMenuContext.Provider>;
 }
@@ -72,7 +100,23 @@ export function useDigitalMenu() {
   return ctx;
 }
 
-export function formatMenuPKR(amount) {
+export function formatRs(amount) {
   const n = Math.round(Number(amount) || 0);
-  return `PKR ${n.toLocaleString('en-PK')}`;
+  return `Rs. ${n.toLocaleString('en-PK')}`;
 }
+
+/** @deprecated use formatRs */
+export function formatMenuPKR(amount) {
+  return formatRs(amount);
+}
+
+export function formatTableLabel(num) {
+  const n = Number(num);
+  if (!Number.isFinite(n)) return 'TABLE —';
+  return `TABLE ${String(n).padStart(2, '0')}`;
+}
+
+export const REWARD_OFFERS = [
+  { id: 'pct10', label: '10% Discount', points: 20, percent: 10 },
+  { id: 'pct20', label: '20% Discount', points: 40, percent: 20 },
+];

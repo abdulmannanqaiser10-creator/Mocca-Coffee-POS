@@ -26,6 +26,7 @@ import BrandLogo from '../../components/BrandLogo';
 import MenuImage from '../../components/MenuImage';
 import Loading from '../../components/Loading';
 import Modal from '../../components/Modal';
+import DigitalOrderPopups from '../../components/DigitalOrderPopups';
 import { formatPKR, moneyParts, roundMoney, CURRENCY_SYMBOL } from '../../utils/currency';
 
 const PAYMENT_METHODS = ['cash', 'card', 'other'];
@@ -74,8 +75,9 @@ export default function POS() {
   const [submitting, setSubmitting] = useState(false);
   const [lastOrder, setLastOrder] = useState(null);
   const [sizeItem, setSizeItem] = useState(null);
-  const [digitalInbox, setDigitalInbox] = useState({ orders: [], service_requests: [] });
-  const seenDigitalIds = useRef(new Set());
+  const [openDigitalOrders, setOpenDigitalOrders] = useState([]);
+  const [activeDigitalOrderId, setActiveDigitalOrderId] = useState(null);
+  const [activeDigitalMeta, setActiveDigitalMeta] = useState(null);
 
   const taxRate = paymentMethod === 'card' ? 0.08 : 0.16;
   const symbol = settings.currency_symbol || CURRENCY_SYMBOL;
@@ -130,79 +132,64 @@ export default function POS() {
     if (cart.length > 0) setCartOpen(true);
   }, [cart.length]);
 
-  // Poll digital-menu guest orders / waiter / bill requests
-  useEffect(() => {
-    let cancelled = false;
-    function playChime() {
-      try {
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx) return;
-        const ctx = new Ctx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = 880;
-        gain.gain.value = 0.05;
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        setTimeout(() => {
-          osc.stop();
-          ctx.close();
-        }, 180);
-      } catch {
-        /* ignore */
-      }
+  function hydrateFromDigitalOrder(order) {
+    if (!requireShift()) return;
+    const lines = Array.isArray(order.items_json) ? order.items_json : [];
+    if (!lines.length) {
+      toast.error('Digital order has no items');
+      return;
     }
 
-    async function poll() {
-      try {
-        const { data } = await api.get('/digital-menu/inbox');
-        if (cancelled) return;
-        const payload = data.data || { orders: [], service_requests: [] };
-        setDigitalInbox(payload);
-        const freshOrders = (payload.orders || []).filter(
-          (o) => o.status === 'pending' && !seenDigitalIds.current.has(`o:${o.id}`)
-        );
-        const freshReqs = (payload.service_requests || []).filter(
-          (r) => r.status === 'pending' && !seenDigitalIds.current.has(`r:${r.id}`)
-        );
-        if (freshOrders.length || freshReqs.length) {
-          playChime();
-          freshOrders.forEach((o) => {
-            seenDigitalIds.current.add(`o:${o.id}`);
-            toast.success(
-              `Digital order ${o.order_number} · ${
-                o.dining_type === 'takeaway' ? 'Takeaway' : `Table ${o.table_number}`
-              }`
-            );
-          });
-          freshReqs.forEach((r) => {
-            seenDigitalIds.current.add(`r:${r.id}`);
-            toast.info(
-              r.request_type === 'request_bill'
-                ? `Bill requested · Table ${r.table_number || '—'}`
-                : `Waiter called · Table ${r.table_number || '—'}`
-            );
-          });
-          const orderIds = freshOrders.map((o) => o.id);
-          const requestIds = freshReqs.map((r) => r.id);
-          if (orderIds.length || requestIds.length) {
-            api.post('/digital-menu/inbox/seen', { order_ids: orderIds, request_ids: requestIds }).catch(() => {});
-          }
-        }
-      } catch {
-        /* inbox optional while offline */
-      }
-    }
+    const nextCart = lines.map((line, idx) => {
+      const menu = items.find((m) => m.id === line.menu_item_id);
+      const size =
+        (menu?.sizes || []).find((s) => s.id === line.size_id) ||
+        (line.size_id
+          ? { id: line.size_id, size_name: line.size_name, price: line.unit_price }
+          : null);
+      const addOnNote = Array.isArray(line.add_ons) && line.add_ons.length
+        ? line.add_ons.map((a) => a.name).filter(Boolean).join(', ')
+        : '';
+      const notes = [line.notes, addOnNote].filter(Boolean).join(' · ') || null;
+      const key = `${line.menu_item_id || 'x'}::${line.size_id || 'base'}::${idx}`;
+      return {
+        key,
+        menu_item_id: line.menu_item_id,
+        size_id: line.size_id || null,
+        size_name: line.size_name || size?.size_name || null,
+        name: line.item_name || menu?.name || 'Item',
+        unit_price: Number(line.unit_price ?? size?.price ?? menu?.price ?? 0),
+        quantity: Number(line.quantity || 1),
+        notes,
+        stock_quantity: Number(menu?.stock_quantity ?? 9999),
+        track_inventory: Boolean(menu?.track_inventory),
+        image_url: line.image_url || menu?.image_url,
+        size_choice: Boolean(line.size_name),
+      };
+    });
 
-    poll();
-    const timer = setInterval(poll, 8000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [toast]);
+    setCart(nextCart);
+    setCartOpen(true);
+    setCheckoutOpen(false);
+    setCustomerName(order.customer_name || '');
+    setCustomerPhone(order.customer_phone || '');
+    setDiscountAmount(Number(order.discount_amount || 0));
+    setDiscountPercent(0);
+    setRedeemRewards(false);
+    const pm = String(order.payment_method || 'counter').toLowerCase();
+    setPaymentMethod(pm === 'card' ? 'card' : pm === 'digital' ? 'other' : 'cash');
+    setActiveDigitalOrderId(order.id);
+    setActiveDigitalMeta({
+      order_number: order.order_number,
+      dining_type: order.dining_type,
+      table_number: order.table_number,
+    });
+    toast.success(
+      `Loaded ${order.order_number} · ${
+        order.dining_type === 'takeaway' ? 'Takeaway' : `Table ${order.table_number}`
+      }`
+    );
+  }
 
   useEffect(() => {
     if (phoneLookupTimer.current) clearTimeout(phoneLookupTimer.current);
@@ -411,6 +398,22 @@ export default function POS() {
         tax_rate: taxRate,
         redeem_rewards: Boolean(redeemRewards),
         client_request_id: clientRequestId,
+        digital_order_id: activeDigitalOrderId || undefined,
+        order_type:
+          activeDigitalMeta?.dining_type === 'dine-in' || activeDigitalMeta?.dining_type === 'dine_in'
+            ? 'dine_in'
+            : activeDigitalMeta
+              ? 'takeaway'
+              : undefined,
+        table_number: activeDigitalMeta?.table_number ?? undefined,
+        source: activeDigitalOrderId ? 'digital_menu' : undefined,
+        notes: activeDigitalMeta
+          ? `Digital menu ${activeDigitalMeta.order_number}${
+              activeDigitalMeta.dining_type === 'takeaway'
+                ? ' · Takeaway'
+                : ` · Table ${activeDigitalMeta.table_number}`
+            }`
+          : undefined,
       });
 
       const order = {
@@ -444,6 +447,9 @@ export default function POS() {
       setCustomerPhone('');
       setRewardBalance(null);
       setRedeemRewards(false);
+      setActiveDigitalOrderId(null);
+      setActiveDigitalMeta(null);
+      setOpenDigitalOrders((prev) => prev.filter((o) => o.id !== activeDigitalOrderId));
       setItems((prev) =>
         prev.map((item) => {
           const sold = soldById.get(item.id);
@@ -590,18 +596,38 @@ export default function POS() {
         </div>
       )}
 
-      {(digitalInbox.pending_orders > 0 || digitalInbox.pending_requests > 0) && (
-        <div className="pos-shift-banner" role="status">
-          Digital menu:{' '}
-          {digitalInbox.pending_orders > 0
-            ? `${digitalInbox.pending_orders} new order(s)`
-            : null}
-          {digitalInbox.pending_orders > 0 && digitalInbox.pending_requests > 0 ? ' · ' : null}
-          {digitalInbox.pending_requests > 0
-            ? `${digitalInbox.pending_requests} waiter/bill request(s)`
-            : null}
+      {openDigitalOrders.length > 0 && (
+        <div className="pos-digital-open-banner" role="status">
+          <strong>Digital orders ready:</strong>
+          {openDigitalOrders.slice(0, 6).map((o) => (
+            <button
+              key={o.id}
+              type="button"
+              onClick={() => hydrateFromDigitalOrder(o)}
+              title="Open in cart"
+            >
+              {o.order_number}
+              {o.dining_type === 'takeaway' ? ' · Takeaway' : ` · T${o.table_number}`}
+            </button>
+          ))}
         </div>
       )}
+
+      {activeDigitalMeta && (
+        <div className="pos-shift-banner" role="status">
+          Editing digital order <strong>{activeDigitalMeta.order_number}</strong>
+          {activeDigitalMeta.dining_type === 'takeaway'
+            ? ' · Takeaway'
+            : ` · Table ${activeDigitalMeta.table_number}`}
+          . Confirm Bill & KOT when ready.
+        </div>
+      )}
+
+      <DigitalOrderPopups
+        enabled
+        onOpenListChange={setOpenDigitalOrders}
+        onViewOrder={hydrateFromDigitalOrder}
+      />
 
       <div className="pos-workspace">
         <section className="pos-catalog">

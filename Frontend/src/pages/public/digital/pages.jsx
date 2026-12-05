@@ -216,6 +216,7 @@ export function DigitalMenuPage() {
   const searchRef = useRef(null);
   const [q, setQ] = useState('');
   const [catId, setCatId] = useState('all');
+  const [justAdded, setJustAdded] = useState(null);
 
   useEffect(() => {
     if (params.get('focus') === 'search') {
@@ -245,7 +246,9 @@ export function DigitalMenuPage() {
     const size = sizes[0] || null;
     const unitPrice = size ? Number(size.price) : Number(item.display_price ?? item.price);
     addItem({ item, size, addOns: [], quantity: 1, unitPrice });
+    setJustAdded({ name: item.name, at: Date.now() });
     toast.success(`${item.name} added`);
+    setTimeout(() => setJustAdded((cur) => (cur && cur.name === item.name ? null : cur)), 3200);
   }
 
   return (
@@ -365,7 +368,19 @@ export function DigitalMenuPage() {
           </div>
         )}
       </div>
-      <FloatingCartBar taxRate={taxRate} />
+      {justAdded && (
+        <button
+          type="button"
+          className="mocca-floating-cart mocca-focus"
+          onClick={() => navigate(`${basePath}/cart`)}
+        >
+          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-sm font-bold">
+            1
+          </span>
+          <span>Added to cart · View cart →</span>
+        </button>
+      )}
+      {!justAdded && <FloatingCartBar taxRate={taxRate} />}
     </div>
   );
 }

@@ -152,7 +152,7 @@ export function DigitalHeader({ bagOnly = false }) {
     }`;
 
   return (
-    <header className="sticky top-0 z-40 border-b border-mocca-border/80 bg-[#f6eee3]/90 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-mocca-border/80 bg-white/75 backdrop-blur-md">
       <div className="mx-auto flex min-h-[72px] max-w-desk items-center justify-between gap-3 px-3 py-2 sm:px-5">
         <LogoPill />
 

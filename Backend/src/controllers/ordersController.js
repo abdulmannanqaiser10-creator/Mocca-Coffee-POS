@@ -121,6 +121,10 @@ const create = asyncHandler(async (req, res) => {
     tax_rate: bodyTaxRate,
     client_request_id = null,
     redeem_rewards = false,
+    digital_order_id = null,
+    order_type = null,
+    table_number = null,
+    source = null,
   } = req.body;
 
   if (!Array.isArray(items) || items.length === 0) {
@@ -129,6 +133,14 @@ const create = asyncHandler(async (req, res) => {
 
   if (String(payment_method || '').toLowerCase() === 'mobile') {
     throw new AppError('Mobile payment method is not supported');
+  }
+
+  // Ensure optional digital-menu link columns exist (additive, idempotent).
+  try {
+    const { ensureDigitalMenuSchema } = require('./digitalMenuController');
+    await ensureDigitalMenuSchema();
+  } catch {
+    await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS source VARCHAR(40)`);
   }
 
   if (client_request_id) {
@@ -336,13 +348,30 @@ const create = asyncHandler(async (req, res) => {
     for (let attempt = 0; attempt < 5 && !order; attempt += 1) {
       const orderNumber = await nextOrderNumber(client);
       try {
+        const resolvedOrderType =
+          String(order_type || '').toLowerCase() === 'dine_in' ||
+          String(order_type || '').toLowerCase() === 'dine-in'
+            ? 'dine_in'
+            : String(order_type || '').toLowerCase() === 'delivery'
+              ? 'delivery'
+              : 'takeaway';
+        const resolvedTable =
+          table_number != null && table_number !== '' && Number.isFinite(Number(table_number))
+            ? Number(table_number)
+            : null;
+        const resolvedSource = digital_order_id
+          ? 'digital_menu'
+          : source
+            ? String(source)
+            : null;
+
         const orderRes = await client.query(
           `INSERT INTO orders (
              order_number, branch_id, cashier_id, customer_id, customer_name, customer_phone, shift_id,
              subtotal, discount_amount, discount_percent, tax_amount, tax_rate,
              total, payment_method, amount_paid, change_due, status, notes, client_request_id,
-             reward_discount_amount
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'completed',$17,$18,$19)
+             reward_discount_amount, order_type, table_number, source
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'completed',$17,$18,$19,$20,$21,$22)
            RETURNING *`,
           [
             orderNumber,
@@ -364,6 +393,9 @@ const create = asyncHandler(async (req, res) => {
             notes,
             client_request_id ? String(client_request_id) : null,
             rewardDiscountAmount,
+            resolvedOrderType,
+            resolvedTable,
+            resolvedSource,
           ]
         );
         order = orderRes.rows[0];
@@ -467,6 +499,17 @@ const create = asyncHandler(async (req, res) => {
         order.reward_points_earned = earned.points;
         const freshOrder = await client.query(`SELECT * FROM orders WHERE id = $1`, [order.id]);
         if (freshOrder.rows[0]) order = freshOrder.rows[0];
+      }
+    }
+
+    if (digital_order_id) {
+      try {
+        const { linkDigitalOrderToPos, ensureDigitalMenuSchema } = require('./digitalMenuController');
+        await ensureDigitalMenuSchema();
+        await linkDigitalOrderToPos(client, digital_order_id, order.id);
+      } catch (linkErr) {
+        // Do not fail the sale if linking the guest ticket fails.
+        console.error('digital order link failed', linkErr.message);
       }
     }
 

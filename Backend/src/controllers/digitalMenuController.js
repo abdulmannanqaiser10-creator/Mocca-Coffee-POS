@@ -56,12 +56,15 @@ async function ensureDigitalMenuSchema() {
     CREATE INDEX IF NOT EXISTS idx_digital_service_requests_status_created
       ON digital_service_requests (status, created_at DESC)
   `);
-  await pool.query(`
-    ALTER TABLE digital_menu_orders
-      ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS reward_points_redeemed INTEGER NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS reward_points_earned INTEGER NOT NULL DEFAULT 0
-  `);
+  await pool.query(`ALTER TABLE digital_menu_orders ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12,2) DEFAULT 0`);
+  await pool.query(`ALTER TABLE digital_menu_orders ADD COLUMN IF NOT EXISTS reward_points_redeemed INTEGER DEFAULT 0`);
+  await pool.query(`ALTER TABLE digital_menu_orders ADD COLUMN IF NOT EXISTS reward_points_earned INTEGER DEFAULT 0`);
+  await pool.query(`ALTER TABLE digital_menu_orders ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ`);
+  await pool.query(`ALTER TABLE digital_menu_orders ADD COLUMN IF NOT EXISTS pos_order_id UUID`);
+  await pool.query(`ALTER TABLE digital_menu_orders ADD COLUMN IF NOT EXISTS source VARCHAR(40) DEFAULT 'digital_menu'`);
+  await pool.query(`ALTER TABLE digital_menu_orders ADD COLUMN IF NOT EXISTS item_count INTEGER DEFAULT 0`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_digital_menu_orders_unacked ON digital_menu_orders (created_at DESC)`);
+  await pool.query(`ALTER TABLE orders ADD COLUMN IF NOT EXISTS source VARCHAR(40)`);
   digitalSchemaReady = true;
 }
 
@@ -419,12 +422,14 @@ const publicPlaceOrder = asyncHandler(async (req, res) => {
     }
 
     const orderNumber = await nextDigitalOrderNumber(client);
+    const itemCount = normalized.reduce((s, l) => s + Number(l.quantity || 0), 0);
     const inserted = await client.query(
       `INSERT INTO digital_menu_orders (
          order_number, table_number, dining_type, payment_method,
          customer_phone, customer_name, subtotal, tax_amount, tax_rate, total,
-         items_json, notes, status, discount_amount, reward_points_redeemed
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending',$13,$14)
+         items_json, notes, status, discount_amount, reward_points_redeemed,
+         source, item_count
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,'pending',$13,$14,'digital_menu',$15)
        RETURNING *`,
       [
         orderNumber,
@@ -441,6 +446,7 @@ const publicPlaceOrder = asyncHandler(async (req, res) => {
         notes || null,
         discountAmount,
         redeemedPoints,
+        itemCount,
       ]
     );
     await client.query('COMMIT');
@@ -567,13 +573,13 @@ const publicRewardsHistory = asyncHandler(async (req, res) => {
   });
 });
 
-/** Cashier/admin inbox for digital orders + waiter/bill requests */
+/** Cashier inbox: unacknowledged digital orders + waiter/bill requests */
 const inbox = asyncHandler(async (req, res) => {
   await ensureDigitalMenuSchema();
   const since = req.query.since ? new Date(req.query.since) : null;
   const params = [];
-  let orderClause = `status IN ('pending','seen')`;
-  let reqClause = `status IN ('pending','seen')`;
+  let orderClause = `acknowledged_at IS NULL AND status IN ('pending','seen') AND pos_order_id IS NULL`;
+  let reqClause = `status = 'pending'`;
   if (since && !Number.isNaN(since.getTime())) {
     params.push(since.toISOString());
     orderClause += ` AND created_at >= $${params.length}`;
@@ -587,6 +593,12 @@ const inbox = asyncHandler(async (req, res) => {
      LIMIT 50`,
     params
   );
+  const openOrders = await pool.query(
+    `SELECT * FROM digital_menu_orders
+     WHERE pos_order_id IS NULL AND status IN ('pending','seen')
+     ORDER BY created_at DESC
+     LIMIT 30`
+  );
   const requests = await pool.query(
     `SELECT * FROM digital_service_requests
      WHERE ${reqClause}
@@ -599,43 +611,28 @@ const inbox = asyncHandler(async (req, res) => {
     success: true,
     data: {
       orders: orders.rows,
+      open_orders: openOrders.rows,
       service_requests: requests.rows,
-      pending_orders: orders.rows.filter((o) => o.status === 'pending').length,
+      pending_orders: orders.rows.length,
       pending_requests: requests.rows.filter((r) => r.status === 'pending').length,
     },
   });
 });
 
+/** Acknowledge popup only — does NOT earn rewards or convert to POS sale */
 const markInboxSeen = asyncHandler(async (req, res) => {
   await ensureDigitalMenuSchema();
   const { order_ids = [], request_ids = [] } = req.body || {};
   if (Array.isArray(order_ids) && order_ids.length) {
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      const pending = await client.query(
-        `SELECT * FROM digital_menu_orders
-         WHERE id = ANY($1::uuid[]) AND status IN ('pending', 'seen')`,
-        [order_ids]
-      );
-      await client.query(
-        `UPDATE digital_menu_orders
-         SET status = 'accepted',
-             seen_at = COALESCE(seen_at, NOW()),
-             updated_at = NOW()
-         WHERE id = ANY($1::uuid[]) AND status IN ('pending', 'seen')`,
-        [order_ids]
-      );
-      for (const row of pending.rows) {
-        await earnDigitalOrderPoints(client, row);
-      }
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+    await pool.query(
+      `UPDATE digital_menu_orders
+       SET status = CASE WHEN status = 'pending' THEN 'seen' ELSE status END,
+           seen_at = COALESCE(seen_at, NOW()),
+           acknowledged_at = COALESCE(acknowledged_at, NOW()),
+           updated_at = NOW()
+       WHERE id = ANY($1::uuid[]) AND pos_order_id IS NULL`,
+      [order_ids]
+    );
   }
   if (Array.isArray(request_ids) && request_ids.length) {
     await pool.query(
@@ -648,6 +645,42 @@ const markInboxSeen = asyncHandler(async (req, res) => {
   res.json({ success: true });
 });
 
+const getDigitalOrder = asyncHandler(async (req, res) => {
+  await ensureDigitalMenuSchema();
+  const result = await pool.query(`SELECT * FROM digital_menu_orders WHERE id = $1`, [
+    req.params.id,
+  ]);
+  if (!result.rows[0]) throw new AppError('Digital order not found', 404);
+  res.json({ success: true, data: result.rows[0] });
+});
+
+/** Link guest digital order after cashier completes the POS sale; credit earn points once */
+async function linkDigitalOrderToPos(client, digitalOrderId, posOrderId) {
+  if (!digitalOrderId || !posOrderId) return null;
+  const existing = await client.query(
+    `SELECT * FROM digital_menu_orders WHERE id = $1 FOR UPDATE`,
+    [digitalOrderId]
+  );
+  const row = existing.rows[0];
+  if (!row) return null;
+  if (row.pos_order_id) return row;
+  await client.query(
+    `UPDATE digital_menu_orders
+     SET pos_order_id = $1,
+         status = 'accepted',
+         acknowledged_at = COALESCE(acknowledged_at, NOW()),
+         seen_at = COALESCE(seen_at, NOW()),
+         updated_at = NOW()
+     WHERE id = $2`,
+    [posOrderId, digitalOrderId]
+  );
+  const refreshed = await client.query(`SELECT * FROM digital_menu_orders WHERE id = $1`, [
+    digitalOrderId,
+  ]);
+  await earnDigitalOrderPoints(client, refreshed.rows[0]);
+  return refreshed.rows[0];
+}
+
 module.exports = {
   publicGetByTable,
   publicPlaceOrder,
@@ -657,4 +690,7 @@ module.exports = {
   publicRewardsHistory,
   inbox,
   markInboxSeen,
+  getDigitalOrder,
+  linkDigitalOrderToPos,
+  ensureDigitalMenuSchema,
 };

@@ -167,6 +167,18 @@ router.post(
   requireRole('admin', 'cashier'),
   digitalMenu.markInboxSeen
 );
+router.get(
+  '/digital-menu/orders/:id',
+  authenticate,
+  requireRole('admin', 'cashier'),
+  digitalMenu.getDigitalOrder
+);
+router.get(
+  '/pos/digital-orders/new',
+  authenticate,
+  requireRole('admin', 'cashier'),
+  digitalMenu.inbox
+);
 
 // Ingredient inventory (admin)
 router.get('/ingredients', authenticate, requireRole('admin'), ingredients.list);
